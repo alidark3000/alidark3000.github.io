@@ -80,7 +80,7 @@
         </div>
         <h1 class="text-2xl font-bold tracking-tight">Ali Brain &bull; Changelog</h1>
       </div>
-      <p class="text-xs text-[var(--text-muted)] mt-2">Release History &amp; Architecture Milestones &bull; Current Version <span class="font-bold text-[var(--text-main)]">v2.8.137</span></p>
+      <p class="text-xs text-[var(--text-muted)] mt-2">Release History &amp; Architecture Milestones &bull; Current Version <span class="font-bold text-[var(--text-main)]">v2.8.138</span></p>
     </div>
     <div class="flex items-center gap-3">
       <a href="readme.html" class="px-3 py-1.5 rounded border border-[var(--border)] bg-[var(--bg-pane)] text-[var(--text-main)] text-xs font-semibold no-underline hover:border-[var(--accent)] transition-colors flex items-center gap-1.5">
@@ -105,20 +105,24 @@
   <!-- Timeline -->
   <main class="space-y-8 text-sm">
 
-    <!-- v2.8.137 (Current Active Series) -->
+    <!-- v2.8.138 (Current Active Series) -->
     <section class="relative pl-6 pb-2 border-l-2 border-[var(--accent)]/40">
       <div class="absolute -left-[9px] top-0.5 w-4 h-4 rounded-full border-2 bg-[var(--accent)] border-[var(--bg-main)]"></div>
       <div class="flex flex-wrap items-baseline justify-between gap-2 mb-3">
         <div class="flex items-center gap-2">
-          <h2 class="font-bold text-base text-[var(--text-main)] font-mono">v2.8.137</h2>
+          <h2 class="font-bold text-base text-[var(--text-main)] font-mono">v2.8.138</h2>
           <span class="text-[10px] uppercase font-semibold px-2 py-0.5 rounded-full bg-[var(--accent)]/15 text-[var(--accent)]">Latest</span>
         </div>
-        <span class="text-xs text-[var(--text-muted)] font-mono">2026-11-22</span>
+        <span class="text-xs text-[var(--text-muted)] font-mono">2026-12-01</span>
       </div>
       <div class="p-4 rounded bg-[var(--bg-pane)] border border-[var(--border)]">
         <ul class="space-y-2.5 text-xs text-[var(--text-muted)]">
           <li class="flex items-start gap-2">
             <i class="fa-solid fa-check text-[var(--accent)] mt-1 text-[10px]"></i>
+            <span><strong class="text-[var(--text-main)]">Deep Linking &amp; URL Shortcuts:</strong> Added full URL deep-linking support via query parameters (<code>?action=new-note&amp;focus=1</code>, <code>?entry=42&amp;focus=1</code>, <code>?action=new-chat</code>, <code>?action=new-seed</code>, <code>?action=new-prompt</code>, <code>?action=settings</code>) and hash routes (<code>#new-focus</code>, <code>#/new-note?focus=1</code>, <code>#/entry/42</code>). Supports pre-filling <code>title</code>, <code>content</code>, and chat prompts (<code>q</code>/<code>prompt</code>), applying workspace filters (<code>project</code>, <code>category</code>, <code>tag</code>, <code>type</code>, <code>search</code>), toggling panels (<code>assistant</code>, <code>scope</code>, <code>sidebar</code>, <code>list</code>), queueing deep links across the landing screen until a workspace file is opened or resumed, live <code>hashchange</code> triggers while the workspace is open, one-click copyable shortcuts in <strong>Settings &rarr; Deep Links &amp; URL Shortcuts</strong>, <strong>Copy Deep Link</strong> in the right-click entry card context menu, and PWA app-icon shortcuts in <code>manifest.webmanifest</code>.</span>
+          </li>
+          <li class="flex items-start gap-2">
+            <span class="text-[var(--accent)] font-bold leading-none mt-1">&bull;</span>
             <span><strong class="text-[var(--text-main)]">Startup File Permission &amp; Stale Error Modal Fix:</strong> Fixed a <code>SecurityError</code> (<code>User activation is required to request permissions</code>) on initial app load when the browser hasn't persisted write permission for the recent JSON file handle. Auto-load now checks <code>queryPermission</code> without calling <code>requestPermission</code> in the background, falling back cleanly to the landing screen so the user can click Resume with a user gesture. Also cleared stale open-workspace errors on resume and successful load so a previous notice modal never lingers over the loaded workspace.</span>
           </li>
           <li class="flex items-start gap-2">
@@ -729,7 +733,7 @@
       Ali Brain &bull; <a href="https://alidark.com" target="_blank" rel="noopener">alidark.com</a>
     </div>
     <div class="flex items-center gap-4">
-      <span>Version <strong>v2.8.137</strong></span>
+      <span>Version <strong>v2.8.138</strong></span>
       <a href="readme.html">System Manual</a>
       <a href="index.html">Back to Brain App</a>
     </div>

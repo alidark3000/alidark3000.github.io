@@ -97,7 +97,7 @@
         </div>
         <h1 class="text-2xl font-bold tracking-tight">Ali Brain &bull; System Manual</h1>
       </div>
-      <p class="text-xs text-[var(--text-muted)] mt-2">Local-First Autonomous Knowledge Base &bull; Version <span class="font-bold text-[var(--text-main)]">v2.8.128</span></p>
+      <p class="text-xs text-[var(--text-muted)] mt-2">Local-First Autonomous Knowledge Base &bull; Version <span class="font-bold text-[var(--text-main)]">v2.8.138</span></p>
     </div>
     <div class="flex items-center gap-3">
       <a href="changelog.html" class="px-3 py-1.5 rounded border border-[var(--border)] bg-[var(--bg-pane)] text-[var(--text-main)] text-xs font-semibold no-underline hover:border-[var(--accent)] transition-colors flex items-center gap-1.5">
@@ -138,6 +138,7 @@
       <li>&bull; <a href="#referencing">8. Backlinks & Decimal Numeric IDs</a></li>
       <li>&bull; <a href="#settings">9. Settings & Workspace Management</a></li>
       <li>&bull; <a href="#shortcuts">10. Keyboard Shortcuts & Gestures</a></li>
+      <li>&bull; <a href="#deeplinks">11. Deep Linking & URL Shortcuts</a></li>
     </ul>
   </nav>
 
@@ -427,7 +428,8 @@
             <li><em>Deterministic Metadata:</em> Extraction rules for titles, summaries, and takeaways remain fixed for consistent cataloging.</li>
           </ul>
         </li>
-        <li><strong>Install as App (PWA):</strong> The <strong>Install as App</strong> section in Settings installs Ali Brain as a standalone app (Install button in Chrome/Edge; File &gt; Add to Dock in Safari on macOS) and shows offline-cache status. A service worker caches the app files and CDN libraries so the app launches offline (AI calls and the Safari sync bridge are never cached; the offline cache needs the app served over http/https). Safari still needs the Local Sync Bridge to read and write your notes file.</li>
+        <li><strong>Deep Links &amp; URL Shortcuts:</strong> Copy ready-made deep links directly from Settings (e.g., <strong>New Note (Focus Mode)</strong>, <strong>New Note</strong>, <strong>New AI Chat</strong>, <strong>New Theme Prompt</strong>, <strong>New Seed</strong>) for bookmarks, Dock/Home Screen icons, or launcher workflows.</li>
+        <li><strong>Install as App (PWA):</strong> The <strong>Install as App</strong> section in Settings installs Ali Brain as a standalone app (Install button in Chrome/Edge; File &gt; Add to Dock in Safari on macOS) and shows offline-cache status. A service worker caches the app files and CDN libraries so the app launches offline (AI calls and the Safari sync bridge are never cached; the offline cache needs the app served over http/https). Safari still needs the Local Sync Bridge to read and write your notes file. Installed PWAs also register app-icon shortcuts for <strong>New Note (Focus Mode)</strong> and <strong>New AI Chat</strong>.</li>
         <li><strong>Live Model Discovery:</strong> Dynamically fetch available models directly from Google AI Studio to select the latest versions and experimental releases.</li>
         <li><strong>Workspace Merging &amp; Text File Import:</strong> Merge secondary JSON knowledge bases or import multiple plain text (<code>.txt</code>) and Markdown (<code>.md</code>) files directly into your active workspace. Imported text files preserve their original file modification and creation timestamps (<code>createdAt</code> and <code>updatedAt</code>), name notes after the filename, and automatically generate executive summaries with Gemini. Multiple files can be selected simultaneously.</li>
       </ul>
@@ -568,7 +570,7 @@
               <tbody class="divide-y divide-[var(--border)]">
                 <tr>
                   <td class="py-2 pr-4 font-mono">Right-Click / Secondary Click Entry Card</td>
-                  <td class="py-2 text-[var(--text-muted)]">Opens desktop context menu with quick options to <strong>Copy Reference</strong> (<code>[Ref: ID]</code>), <strong>Pin / Unpin Note</strong>, and <strong>Delete Note</strong>.</td>
+                  <td class="py-2 text-[var(--text-muted)]">Opens desktop context menu with quick options to <strong>Copy Reference</strong> (<code>[Ref: ID]</code>), <strong>Copy Deep Link</strong>, <strong>Pin / Unpin Note</strong>, and <strong>Delete Note</strong>.</td>
                 </tr>
                 <tr>
                   <td class="py-2 pr-4 font-mono"><kbd>Shift</kbd> + Click Entry Type</td>
@@ -601,6 +603,23 @@
       </div>
     </section>
 
+    <!-- 11. Deep Linking & URL Shortcuts -->
+    <section id="deeplinks" class="scroll-mt-6">
+      <h2 class="text-lg font-bold text-[var(--text-main)] border-b border-[var(--border)] pb-2 mb-4 flex items-center gap-2">
+        <i class="fa-solid fa-link text-[var(--accent)] text-sm"></i> 11. Deep Linking &amp; URL Shortcuts
+      </h2>
+      <p class="mb-3 text-[var(--text-main)]">
+        Ali Brain supports deep links via URL query parameters (<code>?action=...</code>) and hash routes (<code>#new-focus</code>, <code>#/entry/42</code>) so you can jump straight to a workflow from bookmarks, macOS Shortcuts, Raycast/Alfred, PWA app-icon shortcuts, or internal note links.
+      </p>
+      <ul class="list-disc pl-5 space-y-2 text-xs text-[var(--text-muted)]">
+        <li><strong>New Note in Focus Mode:</strong> <code>?action=new-note&amp;focus=1</code> (or <code>#new-focus</code> / <code>#/new-note?focus=1</code>) creates a new Note and opens it directly in distraction-free Focus Mode.</li>
+        <li><strong>New Note / Seed / Prompt / Chat / Settings:</strong> Use <code>?action=new-note</code>, <code>?action=new-seed</code>, <code>?action=new-prompt</code>, <code>?action=new-chat</code>, or <code>?action=settings</code> (or hash routes <code>#new-note</code>, <code>#new-seed</code>, <code>#new-prompt</code>, <code>#new-chat</code>, <code>#settings</code>). Prefill with <code>&amp;title=</code>, <code>&amp;content=</code>, or <code>&amp;q=</code> / <code>&amp;prompt=</code> for chats.</li>
+        <li><strong>Open Specific Entry:</strong> <code>?entry=42</code> (or <code>#/entry/42</code>) opens entry <code>#42</code> (matches numeric ID or internal entry ID). Combine with <code>&amp;focus=1</code> to jump straight into Focus Mode, <code>&amp;edit=1</code> for inline editing, or <code>&amp;assistant=1</code> to open the AI Assistant drawer.</li>
+        <li><strong>Workspace Filters &amp; Layout:</strong> Combine <code>?project=</code>, <code>?category=</code>, <code>?tag=</code>, <code>?type=</code> (<code>all</code>, <code>default</code>, or comma-separated types), <code>?search=</code>, <code>?assistant=1|0</code>, <code>?scope=brain|selected</code>, <code>?sidebar=1|0</code>, and <code>?list=1|0</code>.</li>
+        <li><strong>Landing Screen Queueing &amp; Live Hash Routing:</strong> If the app stops on the landing screen waiting for you to click <strong>Resume</strong> or select a file, the queued deep link appears on the card and executes automatically once your workspace loads. Hash deep links also trigger immediately without reloading while the workspace is already open.</li>
+      </ul>
+    </section>
+
   </main>
 
   <!-- Footer -->
@@ -609,7 +628,7 @@
       Ali Brain &bull; <a href="https://alidark.com" target="_blank" rel="noopener">alidark.com</a>
     </div>
     <div class="flex items-center gap-4">
-      <span>Version <strong>v2.8.128</strong></span>
+      <span>Version <strong>v2.8.138</strong></span>
       <a href="changelog.html">Changelog</a>
       <a href="index.html">Back to Brain App</a>
     </div>

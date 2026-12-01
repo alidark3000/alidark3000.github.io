@@ -128,7 +128,7 @@
     //      round two-digit entry (e.g. "v2.8").
     // 3. Update README.md and readme.html to reflect the modified functionality.
     // =========================================================================
-    const APP_VERSION = "v2.8.137";
+    const APP_VERSION = "v2.8.138";
 
     const isMediaSource = (url) => {
       if (!url) return false;
@@ -210,6 +210,206 @@
       return { '--accent': accent, '--accent-hover': hover };
     };
 
+    const parseDeepLinkBool = (val) => {
+      if (val === null || val === undefined) return null;
+      const s = String(val).trim().toLowerCase();
+      if (s === '' || s === '1' || s === 'true' || s === 'yes' || s === 'on') return true;
+      if (s === '0' || s === 'false' || s === 'no' || s === 'off') return false;
+      return null;
+    };
+
+    const parseDeepLinkList = (raw) => {
+      if (raw === null || raw === undefined) return null;
+      const items = String(raw).split(',').map(s => s.trim()).filter(Boolean);
+      return items;
+    };
+
+    const normalizeDeepLinkTypes = (items) => {
+      if (items === null || items === undefined) return null;
+      if (items.length === 0) return ['note', 'txt', 'media', 'web', 'prompt'];
+      if (items.length === 1 && items[0].toLowerCase() === 'all') {
+        return ENTRY_TYPES.map(t => t.id);
+      }
+      if (items.length === 1 && items[0].toLowerCase() === 'default') {
+        return ['note', 'txt', 'media', 'web', 'prompt'];
+      }
+      const aliasMap = {
+        note: 'note', notes: 'note',
+        txt: 'txt', text: 'txt',
+        media: 'media', video: 'media', audio: 'media',
+        web: 'web', article: 'web', link: 'web', pdf: 'web',
+        prompt: 'prompt', prompts: 'prompt',
+        aichat: 'aiChat', 'ai-chat': 'aiChat', chat: 'aiChat',
+        seed: 'seed', seeds: 'seed'
+      };
+      const resolved = items
+        .map(t => aliasMap[t.toLowerCase()] || ENTRY_TYPES.find(et => et.id.toLowerCase() === t.toLowerCase())?.id)
+        .filter(Boolean);
+      return resolved.length > 0 ? [...new Set(resolved)] : null;
+    };
+
+    const parseDeepLinkFromLocation = (loc = typeof window !== 'undefined' ? window.location : null) => {
+      if (!loc) return null;
+      const merged = new URLSearchParams(loc.search || '');
+      let routeAction = null;
+      let routeEntry = null;
+      let routeFocus = null;
+
+      const rawHash = (loc.hash || '').replace(/^#/, '').trim();
+      if (rawHash) {
+        let hashMain = rawHash;
+        let hashQuery = '';
+        const qIdx = rawHash.indexOf('?');
+        if (qIdx !== -1) {
+          hashMain = rawHash.slice(0, qIdx);
+          hashQuery = rawHash.slice(qIdx + 1);
+        } else if (!hashMain.startsWith('/') && hashMain.includes('&')) {
+          const ampIdx = hashMain.indexOf('&');
+          const firstSeg = hashMain.slice(0, ampIdx);
+          if (!firstSeg.includes('=')) {
+            hashMain = firstSeg;
+            hashQuery = rawHash.slice(ampIdx + 1);
+          }
+        }
+
+        if (hashMain.includes('=') && !hashMain.startsWith('/')) {
+          new URLSearchParams(hashMain).forEach((v, k) => merged.set(k, v));
+        } else {
+          const route = hashMain.replace(/^\/+|\/+$/g, '');
+          const lowerRoute = route.toLowerCase();
+          if (lowerRoute === 'new' || lowerRoute === 'new-note' || lowerRoute === 'note') {
+            routeAction = 'new-note';
+          } else if (lowerRoute === 'new-focus' || lowerRoute === 'focus-note' || lowerRoute === 'new-note-focus') {
+            routeAction = 'new-note';
+            routeFocus = true;
+          } else if (lowerRoute === 'focus') {
+            routeFocus = true;
+          } else if (lowerRoute === 'chat' || lowerRoute === 'new-chat' || lowerRoute === 'ai-chat') {
+            routeAction = 'new-chat';
+          } else if (lowerRoute === 'seed' || lowerRoute === 'new-seed') {
+            routeAction = 'new-seed';
+          } else if (lowerRoute === 'prompt' || lowerRoute === 'new-prompt') {
+            routeAction = 'new-prompt';
+          } else if (lowerRoute === 'settings') {
+            routeAction = 'settings';
+          } else {
+            const entryMatch = route.match(/^(?:entry|note|ref)\/(.+)$/i);
+            if (entryMatch && entryMatch[1]) {
+              try {
+                routeEntry = decodeURIComponent(entryMatch[1].trim());
+              } catch (_) {
+                routeEntry = entryMatch[1].trim();
+              }
+            }
+          }
+        }
+
+        if (hashQuery) {
+          new URLSearchParams(hashQuery).forEach((v, k) => merged.set(k, v));
+        }
+      }
+
+      const rawAction = (merged.get('action') || '').trim().toLowerCase();
+      const rawNew = merged.has('new') ? (merged.get('new') || 'note').trim().toLowerCase() : '';
+      let action = routeAction;
+      let focus = routeFocus;
+
+      const actionInput = rawAction || (rawNew ? `new-${rawNew}` : '');
+      if (actionInput) {
+        if (['new', 'new-note', 'note', 'new-1', 'new-true'].includes(actionInput)) {
+          action = 'new-note';
+        } else if (['new-focus', 'focus-note', 'new-note-focus'].includes(actionInput)) {
+          action = 'new-note';
+          focus = true;
+        } else if (['new-chat', 'chat', 'ai-chat'].includes(actionInput)) {
+          action = 'new-chat';
+        } else if (['new-seed', 'seed'].includes(actionInput)) {
+          action = 'new-seed';
+        } else if (['new-prompt', 'prompt'].includes(actionInput)) {
+          action = 'new-prompt';
+        } else if (actionInput === 'settings') {
+          action = 'settings';
+        }
+      }
+
+      if (merged.has('focus')) {
+        const parsedFocus = parseDeepLinkBool(merged.get('focus'));
+        if (parsedFocus !== null) focus = parsedFocus;
+      }
+
+      const edit = merged.has('edit') ? parseDeepLinkBool(merged.get('edit')) : null;
+      const assistant = merged.has('assistant') ? parseDeepLinkBool(merged.get('assistant')) : null;
+      const sidebar = merged.has('sidebar') ? parseDeepLinkBool(merged.get('sidebar')) : null;
+      const list = merged.has('list') ? parseDeepLinkBool(merged.get('list')) : null;
+      const rawScope = (merged.get('scope') || '').trim().toLowerCase();
+      const scope = (rawScope === 'brain' || rawScope === 'selected') ? rawScope : null;
+
+      const entry = (merged.get('entry') || merged.get('id') || merged.get('ref') || routeEntry || '').trim() || null;
+      const title = merged.has('title') ? merged.get('title') : null;
+      const content = merged.has('content') ? merged.get('content') : (merged.has('body') ? merged.get('body') : (merged.has('text') && action !== 'new-chat' ? merged.get('text') : null));
+      const chatPrompt = action === 'new-chat' ? (merged.get('prompt') ?? merged.get('q') ?? merged.get('text') ?? merged.get('content') ?? null) : null;
+      const search = merged.has('search') ? merged.get('search') : (action !== 'new-chat' && merged.has('q') ? merged.get('q') : null);
+
+      const projects = merged.has('projects') ? parseDeepLinkList(merged.get('projects')) : (merged.has('project') ? parseDeepLinkList(merged.get('project')) : null);
+      const categories = merged.has('categories') ? parseDeepLinkList(merged.get('categories')) : (merged.has('category') ? parseDeepLinkList(merged.get('category')) : null);
+      const tags = merged.has('tags') ? parseDeepLinkList(merged.get('tags')) : (merged.has('tag') ? parseDeepLinkList(merged.get('tag')) : null);
+      const types = normalizeDeepLinkTypes(merged.has('types') ? parseDeepLinkList(merged.get('types')) : (merged.has('type') ? parseDeepLinkList(merged.get('type')) : null));
+
+      const hasAny = Boolean(
+        action || entry || focus !== null || edit !== null || assistant !== null ||
+        sidebar !== null || list !== null || scope || title !== null || content !== null ||
+        chatPrompt !== null || search !== null || projects !== null || categories !== null ||
+        tags !== null || types !== null
+      );
+      if (!hasAny) return null;
+
+      return {
+        action,
+        entry,
+        focus: focus === true,
+        edit: edit === true,
+        assistant,
+        sidebar,
+        list,
+        scope,
+        title,
+        content,
+        chatPrompt,
+        search,
+        projects,
+        categories,
+        tags,
+        types,
+        hasHash: Boolean(rawHash)
+      };
+    };
+
+    const describeDeepLink = (dl) => {
+      if (!dl) return '';
+      if (dl.action === 'new-note') return dl.focus ? 'New Note in Focus Mode' : 'New Note';
+      if (dl.action === 'new-chat') return 'New AI Chat';
+      if (dl.action === 'new-seed') return dl.focus ? 'New Seed in Focus Mode' : 'New Seed';
+      if (dl.action === 'new-prompt') return 'Generate Theme Prompt';
+      if (dl.action === 'settings') return 'Open Settings';
+      if (dl.entry) {
+        const label = /^\d+(?:\.\d+)?$/.test(dl.entry) ? `#${dl.entry}` : dl.entry;
+        return dl.focus ? `Open Entry ${label} in Focus Mode` : `Open Entry ${label}`;
+      }
+      if (dl.focus) return 'Open Focus Mode';
+      if (dl.search) return `Search "${dl.search}"`;
+      return 'Apply Workspace Filters';
+    };
+
+    const buildDeepLinkUrl = (params = {}) => {
+      const base = (typeof window !== 'undefined' ? window.location.href.split('#')[0].split('?')[0] : '');
+      const search = new URLSearchParams();
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && v !== '') search.set(k, String(v));
+      });
+      const qs = search.toString();
+      return qs ? `${base}?${qs}` : base;
+    };
+
     const getEmbedUrl = (url) => {
       if (!url) return null;
       let match = url.match(/(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?v=|watch\?.+&v=))((\w|-){11})/);
@@ -222,6 +422,7 @@
     const ensureLinksTargetBlank = (html) => {
       if (!html || typeof html !== 'string') return '';
       return html.replace(/<a\b([^>]*?)href=(['"])([^'"]+)\2([^>]*)>/gi, (match, before, quote, href, after) => {
+        if (href.trim().startsWith('#')) return match;
         if (/target=/i.test(before) || /target=/i.test(after)) {
           if (!/rel=/i.test(before) && !/rel=/i.test(after)) {
             return `<a${before}href="${href}" rel="noopener noreferrer"${after}>`;
@@ -247,6 +448,9 @@
                 : (arg1.text || href);
             }
             const titleAttr = linkTitle ? ` title="${linkTitle}"` : '';
+            if (typeof href === 'string' && href.trim().startsWith('#')) {
+              return `<a href="${href}"${titleAttr}>${linkText}</a>`;
+            }
             return `<a href="${href}" target="_blank" rel="noopener noreferrer"${titleAttr}>${linkText}</a>`;
           }
         };
@@ -1152,6 +1356,9 @@
       const [tombstones, setTombstones] = useState({});
       const tombstonesRef = useRef({});
       const [syncNotification, setSyncNotification] = useState(null);
+      const [pendingDeepLink, setPendingDeepLink] = useState(() => parseDeepLinkFromLocation());
+      const [pendingPostFilterAction, setPendingPostFilterAction] = useState(null);
+      const [copiedDeepLinkKey, setCopiedDeepLinkKey] = useState(null);
       const isDirtyRef = useRef(false);
       const isLoadedRef = useRef(false);
       const navBackBtnRef = useRef(null);
@@ -3821,37 +4028,48 @@ CONVERSATIONAL & CONCISE WRITING RULES:
         setEntries(prev => prev.map(ent => ent.id === id ? { ...ent, pinned: !ent.pinned, updatedAt: Date.now() } : ent));
       };
 
-      const handleNewNote = () => {
-        const nextNumericId = Math.floor(entries.reduce((max, e) => Math.max(max, e.numericId || 0), 0)) + 1;
+      const handleNewNote = (opts = {}) => {
+        const options = (opts && typeof opts === 'object' && !opts.nativeEvent && !('currentTarget' in opts)) ? opts : {};
+        const currentEntries = entriesRef.current || entries;
+        const nextNumericId = Math.floor(currentEntries.reduce((max, e) => Math.max(max, e.numericId || 0), 0)) + 1;
         const newId = 'entry-' + Date.now();
+        const noteCategories = Array.isArray(options.categories) ? [...options.categories] : [...activeCategories];
+        const noteTags = Array.isArray(options.tags) ? [...options.tags] : [...activeTags];
+        const noteProjects = Array.isArray(options.projects) ? [...options.projects] : [...activeProjects];
+        const noteTitle = (options.title && String(options.title).trim()) ? String(options.title).trim() : 'Untitled Note';
+        const noteContent = (options.content !== undefined && options.content !== null) ? String(options.content) : '';
         const newEntry = {
           id: newId,
-          title: 'Untitled Note',
+          title: noteTitle,
           numericId: nextNumericId,
           summary: '',
           shortVersion: [],
-          fullContent: '',
-          categories: [...activeCategories],
-          tags: [...activeTags],
-          projects: [...activeProjects],
+          fullContent: noteContent,
+          categories: noteCategories,
+          tags: noteTags,
+          projects: noteProjects,
           createdAt: Date.now(),
           updatedAt: Date.now(),
           sourceUrl: null,
           references: [],
           pinned: false
         };
+        setActiveTypeFilters(prev => prev.includes('note') ? prev : [...prev, 'note']);
         entriesRef.current = [newEntry, ...(entriesRef.current || [])];
         setEntries(prev => [newEntry, ...prev]);
         setNewlyCreatedEntryId(newId);
+        if (options.focus) {
+          skipDefocusOnSelectRef.current = true;
+        }
         selectEntryWithHistory([newId]);
         const initialEditObj = {
-          title: 'Untitled Note',
+          title: noteTitle,
           summary: '',
           shortVersion: '',
-          fullContent: '',
-          categories: [...activeCategories],
-          tags: [...activeTags],
-          projects: [...activeProjects],
+          fullContent: noteContent,
+          categories: noteCategories,
+          tags: noteTags,
+          projects: noteProjects,
           sourceUrl: '',
           references: []
         };
@@ -3864,23 +4082,32 @@ CONVERSATIONAL & CONCISE WRITING RULES:
         }));
         editingEntriesRef.current = { ...(editingEntriesRef.current || {}), [newId]: true };
         setEditingEntries(prev => ({ ...prev, [newId]: true }));
+        if (noteContent || noteTitle !== 'Untitled Note') {
+          isDirtyRef.current = true;
+        }
+        if (options.focus) {
+          setIsContentFocused(true);
+        }
       };
 
-      const handleNewSeed = ({ projects = [], categories = [], tags = [] } = {}) => {
-        const nextNumericId = Math.floor(entries.reduce((max, e) => Math.max(max, e.numericId || 0), 0)) + 1;
+      const handleNewSeed = ({ projects = [], categories = [], tags = [], focus = false, title = null, content = null } = {}) => {
+        const currentEntries = entriesRef.current || entries;
+        const nextNumericId = Math.floor(currentEntries.reduce((max, e) => Math.max(max, e.numericId || 0), 0)) + 1;
         const newId = 'entry-' + Date.now();
         const seedCategories = (categories && categories.length > 0) ? [...categories] : [];
         const seedProjects = (projects && projects.length > 0) ? [...projects] : [];
         const seedTags = (tags && tags.length > 0) ? [...tags] : [];
+        const seedTitle = (title && String(title).trim()) ? String(title).trim() : 'Untitled Seed';
+        const seedContent = (content !== undefined && content !== null) ? String(content) : '';
 
         const newEntry = {
           id: newId,
           type: 'seed',
-          title: 'Untitled Seed',
+          title: seedTitle,
           numericId: nextNumericId,
           summary: '',
           shortVersion: [],
-          fullContent: '',
+          fullContent: seedContent,
           categories: seedCategories,
           tags: seedTags,
           projects: seedProjects,
@@ -3895,12 +4122,15 @@ CONVERSATIONAL & CONCISE WRITING RULES:
         entriesRef.current = [newEntry, ...(entriesRef.current || [])];
         setEntries(prev => [newEntry, ...prev]);
         setNewlyCreatedEntryId(newId);
+        if (focus) {
+          skipDefocusOnSelectRef.current = true;
+        }
         selectEntryWithHistory([newId]);
         const initialEditObj = {
-          title: 'Untitled Seed',
+          title: seedTitle,
           summary: '',
           shortVersion: '',
-          fullContent: '',
+          fullContent: seedContent,
           categories: seedCategories,
           tags: seedTags,
           projects: seedProjects,
@@ -3916,6 +4146,12 @@ CONVERSATIONAL & CONCISE WRITING RULES:
         }));
         editingEntriesRef.current = { ...(editingEntriesRef.current || {}), [newId]: true };
         setEditingEntries(prev => ({ ...prev, [newId]: true }));
+        if (seedContent || seedTitle !== 'Untitled Seed') {
+          isDirtyRef.current = true;
+        }
+        if (focus) {
+          setIsContentFocused(true);
+        }
       };
 
       const handleWriteFromPrompt = () => {
@@ -4251,27 +4487,32 @@ Respond with valid JSON containing "title" (3-5 words) and "content" (50 words m
 
       const startEditing = (entry) => {
         if (!entry || isAiChatEntry(entry)) return;
+        const initEditObj = {
+          title: entry.title || '',
+          summary: entry.summary || '',
+          promptQuestion: entry.promptQuestion || '',
+          fullContent: entry.fullContent || (
+            Array.isArray(entry.chatMessages) && entry.chatMessages.length > 0
+              ? entry.chatMessages.map(m => `**${m.role === 'user' ? 'User' : 'Assistant'}:**\n\n${m.text}`).join('\n\n---\n\n')
+              : (Array.isArray(entry.chatHistory) && entry.chatHistory.length > 0
+                  ? entry.chatHistory.map(m => `**${m.role === 'user' ? 'User' : 'Assistant'}:**\n\n${m.text}`).join('\n\n---\n\n')
+                  : '')
+          ),
+          shortVersion: (Array.isArray(entry.shortVersion) ? entry.shortVersion : []).join('\n'),
+          categories: Array.isArray(entry.categories) ? [...entry.categories] : [],
+          tags: Array.isArray(entry.tags) ? [...entry.tags] : [],
+          projects: Array.isArray(entry.projects) ? [...entry.projects] : [],
+          sourceUrl: entry.sourceUrl || '',
+          references: Array.isArray(entry.references) ? entry.references : []
+        };
+        if (editDataRef.current) {
+          editDataRef.current = { ...editDataRef.current, [entry.id]: initEditObj };
+        }
         setEditData(prev => ({
           ...prev,
-          [entry.id]: {
-            title: entry.title || '',
-            summary: entry.summary || '',
-            promptQuestion: entry.promptQuestion || '',
-            fullContent: entry.fullContent || (
-              Array.isArray(entry.chatMessages) && entry.chatMessages.length > 0
-                ? entry.chatMessages.map(m => `**${m.role === 'user' ? 'User' : 'Assistant'}:**\n\n${m.text}`).join('\n\n---\n\n')
-                : (Array.isArray(entry.chatHistory) && entry.chatHistory.length > 0
-                    ? entry.chatHistory.map(m => `**${m.role === 'user' ? 'User' : 'Assistant'}:**\n\n${m.text}`).join('\n\n---\n\n')
-                    : '')
-            ),
-            shortVersion: (Array.isArray(entry.shortVersion) ? entry.shortVersion : []).join('\n'),
-            categories: Array.isArray(entry.categories) ? [...entry.categories] : [],
-            tags: Array.isArray(entry.tags) ? [...entry.tags] : [],
-            projects: Array.isArray(entry.projects) ? [...entry.projects] : [],
-            sourceUrl: entry.sourceUrl || '',
-            references: Array.isArray(entry.references) ? entry.references : []
-          }
+          [entry.id]: initEditObj
         }));
+        editingEntriesRef.current = { ...(editingEntriesRef.current || {}), [entry.id]: true };
         setEditingEntries(prev => ({ ...prev, [entry.id]: true }));
       };
 
@@ -4573,6 +4814,7 @@ Respond with valid JSON containing "title" (3-5 words) and "content" (50 words m
 
         entriesRef.current = (entriesRef.current || []).map(e => e.id === id ? { ...e, ...initialSavedEntry } : e);
         setEntries(prev => prev.map(e => e.id === id ? { ...e, ...initialSavedEntry } : e));
+        isDirtyRef.current = true;
         editingEntriesRef.current = { ...(editingEntriesRef.current || {}) };
         delete editingEntriesRef.current[id];
         setEditingEntries(prev => { const n = { ...prev }; delete n[id]; return n; });
@@ -6206,7 +6448,8 @@ ${finalExpandedBlocks.join('\n\n')}`
       };
 
       // Full-Width Whole Brain AI Chat Functions
-      const startWholeBrainChat = (targetChatId = null) => {
+      const startWholeBrainChat = (targetChatId = null, opts = {}) => {
+        const options = (opts && typeof opts === 'object' && !opts.nativeEvent) ? opts : {};
         const resolvedChatId = typeof targetChatId === 'string' ? targetChatId : null;
         if (resolvedChatId) {
           setActiveTypeFilters(prev => prev.includes('aiChat') ? prev : [...prev, 'aiChat']);
@@ -6215,6 +6458,12 @@ ${finalExpandedBlocks.join('\n\n')}`
           return;
         }
 
+        const chatProjects = Array.isArray(options.projects) ? [...options.projects] : [...activeProjects];
+        const chatCategories = Array.isArray(options.categories) ? [...options.categories] : [...activeCategories];
+        const chatTags = Array.isArray(options.tags) ? [...options.tags] : [...activeTags];
+        const chatScopeParts = [...chatProjects, ...chatCategories, ...chatTags.map(t => `#${t}`)];
+        const resolvedScopeSummary = chatScopeParts.length > 0 ? chatScopeParts.join(' • ') : activeListScopeSummary;
+
         // Always auto-select 'aiChat' entry type when opening/starting Whole Brain Chat
         setActiveTypeFilters(prev => prev.includes('aiChat') ? prev : [...prev, 'aiChat']);
 
@@ -6222,23 +6471,25 @@ ${finalExpandedBlocks.join('\n\n')}`
         if (activeSingleEntry && isAiChatEntry(activeSingleEntry)) {
           const msgs = activeSingleEntry.chatMessages || [];
           if (msgs.length === 0) {
-            const scopedDefaultTitle = activeListScopeSummary ? `${activeListScopeSummary} AI Chat` : 'Whole Brain AI Chat';
+            const scopedDefaultTitle = resolvedScopeSummary ? `${resolvedScopeSummary} AI Chat` : 'Whole Brain AI Chat';
             setEntries(prev => prev.map(e => e.id === activeSingleEntry.id ? {
               ...e,
               title: scopedDefaultTitle,
-              projects: [...activeProjects],
-              categories: activeCategories.length > 0 ? [...activeCategories] : ['ai chat'],
-              tags: activeTags.length > 0 ? [...activeTags] : ['ai-chat']
+              projects: chatProjects,
+              categories: chatCategories.length > 0 ? chatCategories : ['ai chat'],
+              tags: chatTags.length > 0 ? chatTags : ['ai-chat']
             } : e));
             setIsAssistantOpen(false);
+            if (options.initialInput) setWholeBrainInput(String(options.initialInput));
             return;
           }
         }
 
         // Create new placeholder AI Chat entry named after current selected types & taxonomies
-        const nextNumericId = Math.floor(entries.reduce((max, e) => Math.max(max, e.numericId || 0), 0)) + 1;
+        const currentEntries = entriesRef.current || entries;
+        const nextNumericId = Math.floor(currentEntries.reduce((max, e) => Math.max(max, e.numericId || 0), 0)) + 1;
         const newId = 'entry-' + Date.now();
-        const scopedDefaultTitle = activeListScopeSummary ? `${activeListScopeSummary} AI Chat` : 'Whole Brain AI Chat';
+        const scopedDefaultTitle = resolvedScopeSummary ? `${resolvedScopeSummary} AI Chat` : 'Whole Brain AI Chat';
         const placeholderEntry = {
           id: newId,
           type: 'aiChat',
@@ -6249,9 +6500,9 @@ ${finalExpandedBlocks.join('\n\n')}`
           fullContent: '',
           chatMessages: [],
           tokenUsage: { inputTokens: 0, outputTokens: 0 },
-          categories: activeCategories.length > 0 ? [...activeCategories] : ['ai chat'],
-          tags: activeTags.length > 0 ? [...activeTags] : ['ai-chat'],
-          projects: [...activeProjects],
+          categories: chatCategories.length > 0 ? chatCategories : ['ai chat'],
+          tags: chatTags.length > 0 ? chatTags : ['ai-chat'],
+          projects: chatProjects,
           createdAt: Date.now(),
           updatedAt: Date.now(),
           sourceUrl: null,
@@ -6259,10 +6510,12 @@ ${finalExpandedBlocks.join('\n\n')}`
           pinned: false
         };
 
+        entriesRef.current = [placeholderEntry, ...(entriesRef.current || [])];
         setEntries(prev => [placeholderEntry, ...prev]);
         setNewlyCreatedEntryId(newId);
         selectEntryWithHistory([newId]);
         setIsAssistantOpen(false);
+        if (options.initialInput) setWholeBrainInput(String(options.initialInput));
       };
 
       const handleSendWholeBrainMessage = async (overrideText = null) => {
@@ -6423,6 +6676,158 @@ ${finalExpandedBlocks.join('\n\n')}`
         setShowKeyModal(false);
       };
 
+      // Deep Linking: listen for hash changes while workspace is open or on landing
+      useEffect(() => {
+        const handleHashChange = () => {
+          const parsed = parseDeepLinkFromLocation();
+          if (parsed) setPendingDeepLink(parsed);
+        };
+        window.addEventListener('hashchange', handleHashChange);
+        return () => window.removeEventListener('hashchange', handleHashChange);
+      }, []);
+
+      // Deep Linking: execute queued deep link once workspace is loaded
+      useEffect(() => {
+        if (appState !== 'workspace' || !pendingDeepLink) return;
+        const dl = pendingDeepLink;
+        setPendingDeepLink(null);
+
+        if (dl.action || dl.hasHash || dl.focus || dl.edit) {
+          try {
+            const cleanUrl = dl.action
+              ? window.location.pathname
+              : (window.location.pathname + window.location.search);
+            window.history.replaceState(null, '', cleanUrl || window.location.pathname);
+          } catch (_) {}
+        }
+
+        const currentEntries = entriesRef.current || entries;
+        const matchTaxonomy = (requested, field) => {
+          if (!Array.isArray(requested)) return null;
+          const existing = new Map();
+          currentEntries.forEach(e => {
+            const list = Array.isArray(e[field]) ? e[field] : [];
+            list.forEach(v => {
+              const norm = normTax(v);
+              if (norm && !existing.has(norm)) existing.set(norm, v);
+            });
+          });
+          return requested.map(r => existing.get(normTax(r)) || r);
+        };
+
+        const resolvedProjects = matchTaxonomy(dl.projects, 'projects');
+        const resolvedCategories = matchTaxonomy(dl.categories, 'categories');
+        const resolvedTags = matchTaxonomy(dl.tags, 'tags');
+
+        if (resolvedProjects !== null) setActiveProjects(resolvedProjects);
+        if (resolvedCategories !== null) setActiveCategories(resolvedCategories);
+        if (resolvedTags !== null) setActiveTags(resolvedTags);
+        if (dl.types !== null) setActiveTypeFilters(dl.types);
+        if (dl.search !== null) setSearchQuery(dl.search);
+
+        if (dl.sidebar !== null) setIsLeftSidebarOpen(dl.sidebar);
+        if (dl.list !== null) setIsListSidebarOpen(dl.list);
+        if (dl.scope) setAssistantScope(dl.scope);
+        if (dl.assistant !== null) setIsAssistantOpen(dl.assistant);
+
+        if (dl.action === 'new-note') {
+          if (dl.assistant === null) setIsAssistantOpen(false);
+          handleNewNote({
+            focus: dl.focus,
+            title: dl.title,
+            content: dl.content,
+            projects: resolvedProjects,
+            categories: resolvedCategories,
+            tags: resolvedTags
+          });
+          return;
+        }
+
+        if (dl.action === 'new-seed') {
+          if (dl.assistant === null) setIsAssistantOpen(false);
+          handleNewSeed({
+            focus: dl.focus,
+            title: dl.title,
+            content: dl.content,
+            projects: resolvedProjects || [],
+            categories: resolvedCategories || [],
+            tags: resolvedTags || []
+          });
+          return;
+        }
+
+        if (dl.action === 'new-chat') {
+          startWholeBrainChat(null, {
+            projects: resolvedProjects,
+            categories: resolvedCategories,
+            tags: resolvedTags,
+            initialInput: dl.chatPrompt
+          });
+          return;
+        }
+
+        if (dl.action === 'new-prompt') {
+          setPendingPostFilterAction('new-prompt');
+          return;
+        }
+
+        if (dl.action === 'settings') {
+          openSettings();
+          return;
+        }
+
+        if (dl.entry) {
+          const needle = dl.entry.trim();
+          const found = currentEntries.find(e => e.id === needle)
+            || currentEntries.find(e => e.numericId != null && String(e.numericId) === needle)
+            || currentEntries.find(e => String(e.id || '').toLowerCase() === needle.toLowerCase());
+          if (found) {
+            const entryType = getEntryType(found);
+            setActiveTypeFilters(prev => prev.includes(entryType) ? prev : [...prev, entryType]);
+            if (dl.assistant === null && !isAiChatEntry(found)) {
+              const entryMsgs = (assistantChatsRef.current && assistantChatsRef.current[found.id]) || assistantChats[found.id] || [];
+              setIsAssistantOpen(Array.isArray(entryMsgs) && entryMsgs.some(m => m && m.text && String(m.text).trim()));
+            }
+            if (dl.focus && !isAiChatEntry(found)) {
+              skipDefocusOnSelectRef.current = true;
+              selectEntryWithHistory([found.id]);
+              startEditing(found);
+              setIsContentFocused(true);
+            } else if (dl.edit && !isAiChatEntry(found)) {
+              selectEntryWithHistory([found.id]);
+              startEditing(found);
+            } else {
+              selectEntryWithHistory([found.id]);
+            }
+          } else {
+            setError(`Deep link entry "${dl.entry}" was not found in this workspace.`);
+          }
+          return;
+        }
+
+        if (dl.focus) {
+          const target = activeSingleEntryRef.current || currentEntries.find(e => !isAiChatEntry(e));
+          if (target && !isAiChatEntry(target)) {
+            if (!activeSingleEntryRef.current || activeSingleEntryRef.current.id !== target.id) {
+              skipDefocusOnSelectRef.current = true;
+              selectEntryWithHistory([target.id]);
+            }
+            startEditing(target);
+            setIsContentFocused(true);
+          }
+        }
+      }, [appState, pendingDeepLink]);
+
+      // Deep Linking: post-filter deferred actions (so filteredEntries reflects URL filters)
+      useEffect(() => {
+        if (appState !== 'workspace' || !pendingPostFilterAction) return;
+        const act = pendingPostFilterAction;
+        setPendingPostFilterAction(null);
+        if (act === 'new-prompt') {
+          generatePromptNote();
+        }
+      }, [appState, pendingPostFilterAction]);
+
       if (appState === 'init') {
         return (
           <div className="flex h-screen items-center justify-center bg-[var(--bg-main)]">
@@ -6526,6 +6931,26 @@ ${finalExpandedBlocks.join('\n\n')}`
                       </div>
                     </div>
                   )}
+                </div>
+              )}
+
+              {pendingDeepLink && (
+                <div className="mb-4 px-3 py-2 rounded-lg border border-[var(--accent)]/40 bg-[var(--accent)]/10 text-left flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0 text-[11px] font-mono text-[var(--text-main)]">
+                    <i className="fa-solid fa-link text-[var(--accent)] shrink-0"></i>
+                    <span className="truncate">Deep link ready: <strong>{describeDeepLink(pendingDeepLink)}</strong></span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPendingDeepLink(null);
+                      try { window.history.replaceState(null, '', window.location.pathname); } catch (_) {}
+                    }}
+                    className="text-[10px] font-mono text-[var(--text-muted)] hover:text-[var(--text-main)] shrink-0 cursor-pointer"
+                    title="Dismiss deep link"
+                  >
+                    <i className="fa-solid fa-xmark"></i>
+                  </button>
                 </div>
               )}
 
@@ -7071,6 +7496,49 @@ ${finalExpandedBlocks.join('\n\n')}`
                         </button>
                       </div>
                     )}
+                  </div>
+                  {/* Deep Links & Quick Shortcuts */}
+                  <div>
+                    <label className="text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wider font-mono block mb-1.5">Deep Links &amp; URL Shortcuts</label>
+                    <div className="bg-[var(--bg-main)] rounded p-3 space-y-2 font-mono">
+                      <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
+                        Bookmark or trigger actions directly via URL query params or hash routes:
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        {[
+                          { key: 'new-focus', label: 'New Note (Focus Mode)', params: { action: 'new-note', focus: '1' } },
+                          { key: 'new-note', label: 'New Note', params: { action: 'new-note' } },
+                          { key: 'new-chat', label: 'New AI Chat', params: { action: 'new-chat' } },
+                          { key: 'new-prompt', label: 'New Theme Prompt', params: { action: 'new-prompt' } },
+                          { key: 'new-seed', label: 'New Seed', params: { action: 'new-seed' } }
+                        ].map(item => (
+                          <button
+                            key={item.key}
+                            type="button"
+                            onClick={() => {
+                              const url = buildDeepLinkUrl(item.params);
+                              if (navigator.clipboard && navigator.clipboard.writeText) {
+                                navigator.clipboard.writeText(url).then(() => {
+                                  setCopiedDeepLinkKey(item.key);
+                                  setTimeout(() => setCopiedDeepLinkKey(prev => prev === item.key ? null : prev), 2000);
+                                }).catch(() => {});
+                              }
+                            }}
+                            className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[var(--card-bg)] border border-[var(--border)] hover:border-[var(--accent)] text-[11px] text-[var(--text-main)] transition-colors cursor-pointer text-left"
+                            title={buildDeepLinkUrl(item.params)}
+                          >
+                            <span className="truncate">{item.label}</span>
+                            <span className="text-[10px] text-[var(--accent)] shrink-0 flex items-center gap-1">
+                              <i className={`fa-solid ${copiedDeepLinkKey === item.key ? 'fa-check text-emerald-400' : 'fa-copy'}`}></i>
+                              {copiedDeepLinkKey === item.key ? 'Copied' : 'Copy'}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                      <p className="text-[10px] text-[var(--text-muted)] leading-relaxed">
+                        Supported params: <code>?entry=42</code>, <code>&amp;focus=1</code>, <code>&amp;edit=1</code>, <code>&amp;title=</code>, <code>&amp;content=</code>, <code>&amp;project=</code>, <code>&amp;category=</code>, <code>&amp;tag=</code>, <code>&amp;type=</code>, <code>&amp;search=</code>, <code>&amp;assistant=1</code>, or hash <code>#new-focus</code> / <code>#/entry/42</code>. Right-click any note card to copy its direct link.
+                      </p>
+                    </div>
                   </div>
                   {/* PWA / Install App */}
                   <div>
@@ -8050,7 +8518,7 @@ ${finalExpandedBlocks.join('\n\n')}`
                         const clickX = e.clientX;
                         const clickY = e.clientY;
                         const menuWidth = 190;
-                        const menuHeight = 130;
+                        const menuHeight = 165;
                         const x = (clickX + menuWidth > window.innerWidth) ? Math.max(10, window.innerWidth - menuWidth - 10) : clickX;
                         const y = (clickY + menuHeight > window.innerHeight) ? Math.max(10, window.innerHeight - menuHeight - 10) : clickY;
                         setEntryContextMenu({ entryId: entry.id, x, y });
@@ -9255,6 +9723,21 @@ ${finalExpandedBlocks.join('\n\n')}`
                 >
                   <i className="fa-solid fa-copy w-4 text-[var(--text-muted)]"></i>
                   <span>Copy Reference ({refText})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const entryParam = ctxEntry.numericId != null ? String(ctxEntry.numericId) : ctxEntry.id;
+                    const deepUrl = buildDeepLinkUrl({ entry: entryParam });
+                    if (navigator.clipboard && navigator.clipboard.writeText) {
+                      navigator.clipboard.writeText(deepUrl);
+                    }
+                    setEntryContextMenu(null);
+                  }}
+                  className="w-full text-left px-3 py-2 text-[var(--text-main)] hover:bg-[var(--bg-hover)] flex items-center gap-2.5 transition-colors cursor-pointer"
+                >
+                  <i className="fa-solid fa-link w-4 text-[var(--text-muted)]"></i>
+                  <span>Copy Deep Link</span>
                 </button>
                 <button
                   type="button"

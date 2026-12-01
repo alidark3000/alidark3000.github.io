@@ -1,7 +1,7 @@
 # Ali Brain • System Manual & Architecture
 
 > **Local-First Autonomous Personal Knowledge Base**  
-> Current Version: **v2.8.128** • [Online App](index.html) • [HTML Documentation](readme.html) • [Changelog](changelog.html)
+> Current Version: **v2.8.138** • [Online App](index.html) • [HTML Documentation](readme.html) • [Changelog](changelog.html)
 
 ---
 
@@ -17,6 +17,7 @@
 8. [Backlinks & Decimal Numeric IDs](#8-backlinks--decimal-numeric-ids)
 9. [Settings & Workspace Management](#9-settings--workspace-management)
 10. [Keyboard Shortcuts & Gestures](#10-keyboard-shortcuts--gestures)
+11. [Deep Linking & URL Shortcuts](#11-deep-linking--url-shortcuts)
 
 ---
 
@@ -150,7 +151,8 @@ The AI Assistant lets you chat with either a single open note or your broader kn
   - **Reset to Default:** Instant one-click reset buttons for each instruction category.
   - *Note:* Quick metadata extraction instructions (titles, summaries, takeaways, and taxonomies) remain fixed for deterministic cataloging.
 - **Live Model Discovery:** Dynamically fetch available models directly from Google AI Studio.
-- **Install as App (PWA):** The **Install as App** section in Settings installs Ali Brain as a standalone app (Install button in Chrome/Edge; File > Add to Dock in Safari on macOS) and shows offline-cache status. A service worker caches the app files and CDN libraries so the app launches offline (AI calls and the Safari sync bridge are never cached; the offline cache needs the app served over http/https). Safari still needs the Local Sync Bridge to read and write your notes file.
+- **Deep Links & URL Shortcuts:** Copy ready-made deep links directly from Settings (e.g., **New Note (Focus Mode)**, **New Note**, **New AI Chat**, **New Theme Prompt**, **New Seed**) for bookmarks, Dock/Home Screen icons, or launcher workflows.
+- **Install as App (PWA):** The **Install as App** section in Settings installs Ali Brain as a standalone app (Install button in Chrome/Edge; File > Add to Dock in Safari on macOS) and shows offline-cache status. A service worker caches the app files and CDN libraries so the app launches offline (AI calls and the Safari sync bridge are never cached; the offline cache needs the app served over http/https). Safari still needs the Local Sync Bridge to read and write your notes file. Installed PWAs also register app-icon shortcuts for **New Note (Focus Mode)** and **New AI Chat**.
 - **Workspace Merging & Text File Import:** Merge secondary JSON knowledge bases or import multiple plain text (`.txt`) and Markdown (`.md`) files directly into your active workspace. Imported text files preserve their original file modification and creation timestamps (`createdAt` and `updatedAt`), name notes after the filename, and automatically generate executive summaries with Gemini. Multiple files can be selected simultaneously.
 
 ---
@@ -191,7 +193,7 @@ Ali Brain is built for high-speed, keyboard-driven navigation, writing, and cura
 
 | Gesture / Modifier | Description |
 |---|---|
-| Right-Click / Secondary Click Entry Card | Opens desktop context menu with quick options to **Copy Reference** (`[Ref: ID]`), **Pin / Unpin Note**, and **Delete Note** |
+| Right-Click / Secondary Click Entry Card | Opens desktop context menu with quick options to **Copy Reference** (`[Ref: ID]`), **Copy Deep Link**, **Pin / Unpin Note**, and **Delete Note** |
 | <kbd>Shift</kbd> + Click Entry Type | **Solo Filter:** Isolates that entry type (Notes, Prompts, Media, Web, AI Chat), hiding all others. Shift-clicking active solo type restores defaults |
 | <kbd>Cmd</kbd> / <kbd>Ctrl</kbd> + Click Note | Toggle multi-selection of notes in the sidebar list |
 | <kbd>Cmd</kbd> / <kbd>Ctrl</kbd> + Click Taxonomy | Multi-select projects, categories, or tags in sidebar for composite filtering |
@@ -201,4 +203,22 @@ Ali Brain is built for high-speed, keyboard-driven navigation, writing, and cura
 
 ---
 
-*Ali Brain • Documentation updated for **v2.8.128** • Local-First Autonomous Knowledge Base*
+## 11. Deep Linking & URL Shortcuts
+
+Ali Brain supports deep links via URL query parameters (`?action=...`) and hash routes (`#new-focus`, `#/entry/42`) so you can jump straight to a workflow from bookmarks, macOS Shortcuts, Raycast/Alfred, PWA app-icon shortcuts, or internal note links.
+
+- **Common Actions:**
+  - `?action=new-note&focus=1` (or `#new-focus` / `#/new-note?focus=1`) — Creates a new Note and opens it directly in distraction-free **Focus Mode**.
+  - `?action=new-note` (or `#new-note`) — Creates a new Note in the inline editor. Supports optional `&title=`, `&content=`, `&project=`, `&category=`, and `&tag=`.
+  - `?action=new-chat` (or `#new-chat`) — Starts a new Whole Brain AI Chat (supports optional `&q=` / `&prompt=` and taxonomy/type filters).
+  - `?action=new-prompt` (or `#new-prompt`) — Triggers Theme Reflection Prompt generation scoped to any filters in the URL.
+  - `?action=new-seed` (or `#new-seed`) — Creates a new Seed shortcut (supports `&focus=1`, `&title=`, `&content=`).
+  - `?action=settings` (or `#settings`) — Opens the Settings modal.
+- **Open Specific Entries & Views:**
+  - `?entry=42` (or `#/entry/42`) — Opens entry `#42` (matches numeric ID or internal entry ID). Combine with `&focus=1` to open straight into Focus Mode, `&edit=1` for inline editing, or `&assistant=1` to open the AI Assistant drawer.
+  - **Filter & Layout Parameters:** Combine `?project=`, `?category=`, `?tag=`, `?type=` (`all`, `default`, or comma-separated types like `note,web`), `?search=`, `?assistant=1|0`, `?scope=brain|selected`, `?sidebar=1|0`, and `?list=1|0`.
+- **Landing Screen Queueing & In-Tab Hash Links:** If your workspace requires clicking **Resume** or selecting a JSON file on load, the queued deep link displays on the landing card and runs automatically as soon as the workspace opens. Hash deep links (`#new-focus`, `#/entry/42`) also execute immediately without reloading when triggered while the workspace is already open.
+
+---
+
+*Ali Brain • Documentation updated for **v2.8.138** • Local-First Autonomous Knowledge Base*

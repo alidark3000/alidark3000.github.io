@@ -1,11 +1,13 @@
 # Ali Brain • Release Notes & Changelog
 
 > **Local-First Autonomous Personal Knowledge Base**  
-> Current Version: **v2.8.137** • [Online App](index.html) • [System Manual](readme.html) • [HTML Changelog](changelog.html)
+> Current Version: **v2.8.138** • [Online App](index.html) • [System Manual](readme.html) • [HTML Changelog](changelog.html)
 
 ---
 
-## v2.8.137 (2026-11-22) — *Latest*
+## v2.8.138 (2026-12-01) — *Latest*
+
+- **Deep Linking & URL Shortcuts:** Added full URL deep-linking support via query parameters (`?action=new-note&focus=1`, `?entry=42&focus=1`, `?action=new-chat`, `?action=new-seed`, `?action=new-prompt`, `?action=settings`) and hash routes (`#new-focus`, `#/new-note?focus=1`, `#/entry/42`). Supports pre-filling `title`, `content`, and chat prompts (`q`/`prompt`), applying workspace filters (`project`, `category`, `tag`, `type`, `search`), toggling panels (`assistant`, `scope`, `sidebar`, `list`), queueing deep links across the landing screen until a workspace file is opened or resumed, live `hashchange` triggers while the workspace is open, one-click copyable shortcuts in **Settings → Deep Links & URL Shortcuts**, **Copy Deep Link** in the right-click entry card context menu, and PWA app-icon shortcuts in `manifest.webmanifest`.
 
 - **Startup File Permission & Stale Error Modal Fix:** Fixed a `SecurityError` (`User activation is required to request permissions`) on initial app load when the browser hasn't persisted write permission for the recent JSON file handle. Auto-load now checks `queryPermission` without calling `requestPermission` in the background, falling back cleanly to the landing screen so the user can click Resume with a user gesture. Also cleared stale open-workspace errors on resume and successful load so a previous notice modal never lingers over the loaded workspace.
 
