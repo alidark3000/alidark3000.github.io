@@ -77,6 +77,7 @@
   <script src="https://cdn.jsdelivr.net/npm/idb-keyval@6/dist/umd.js"></script>
   <script src="https://unpkg.com/turndown/dist/turndown.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/3d-force-graph@1.73.4/dist/3d-force-graph.min.js"></script>
 
   <!-- External Stylesheet -->
   <link rel="stylesheet" href="style.css">
@@ -114,7 +115,7 @@
 
   <script type="text/babel">
 
-    const { useState, useEffect, useLayoutEffect, useRef } = React;
+    const { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } = React;
 
     // =========================================================================
     // VERSIONING & DOCUMENTATION PROTOCOL:
@@ -128,7 +129,7 @@
     //      round two-digit entry (e.g. "v2.8").
     // 3. Update README.md and readme.html to reflect the modified functionality.
     // =========================================================================
-    const APP_VERSION = "v2.8.138";
+    const APP_VERSION = "v2.8.140";
 
     const isMediaSource = (url) => {
       if (!url) return false;
@@ -1346,6 +1347,2194 @@
       );
     };
 
+    // =========================================================================
+    // EXPERIMENTAL 3D CONNECTION VISUALIZER (Taxonomy + Explicit Refs + LLM)
+    // =========================================================================
+    const GRAPH_3D_CACHE_KEY = 'kb_3d_ai_links_v1';
+
+    const TAXONOMY_COLORS = {
+      project: '#f43f5e',
+      category: '#818cf8',
+      tag: '#2dd4bf'
+    };
+
+    const AI_RELATION_STYLES = {
+      tension: { label: 'Tension', color: '#fb7185' },
+      'builds-on': { label: 'Builds On', color: '#38bdf8' },
+      evidence: { label: 'Evidence', color: '#34d399' },
+      bridge: { label: 'Bridge', color: '#c084fc' },
+      'cause-effect': { label: 'Cause / Effect', color: '#fbbf24' },
+      synthesis: { label: 'Synthesis', color: '#22d3ee' },
+      related: { label: 'AI Link', color: '#c084fc' }
+    };
+
+    const parseGraphAiJson = (rawText) => {
+      if (!rawText || typeof rawText !== 'string') return null;
+      let t = rawText.trim();
+      const fenceMatch = t.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+      if (fenceMatch) t = fenceMatch[1].trim();
+      try {
+        const direct = JSON.parse(t);
+        if (direct && (Array.isArray(direct.links) || Array.isArray(direct.clusters))) return direct;
+      } catch (e) {}
+      const firstBrace = t.indexOf('{');
+      const lastBrace = t.lastIndexOf('}');
+      if (firstBrace !== -1 && lastBrace > firstBrace) {
+        try {
+          const sliced = JSON.parse(t.slice(firstBrace, lastBrace + 1));
+          if (sliced && (Array.isArray(sliced.links) || Array.isArray(sliced.clusters))) return sliced;
+        } catch (e) {}
+      }
+      return null;
+    };
+
+    const extractEntryExplicitRefs = (entry, entryById, entryByNumId) => {
+      const targets = new Set();
+      const textParts = [
+        entry.summary || '',
+        entry.fullContent || '',
+        entry.promptQuestion || '',
+        entry.promptReply || '',
+        ...(Array.isArray(entry.keyTakeaways) ? entry.keyTakeaways : [])
+      ];
+      const combined = textParts.join('\n');
+      if (!combined) return [];
+      const refRegex = /\[\[(?:kb-ref:|ref:\s*)?([^\]]+)\]\]|\[(?:kb-ref:|ref:\s*)([^\]]+)\](?!\()|\[(entry-[a-zA-Z0-9_-]+)\](?!\()/gi;
+      let m;
+      while ((m = refRegex.exec(combined)) !== null) {
+        const raw = (m[1] || m[2] || m[3] || '').trim();
+        if (!raw) continue;
+        let target = entryById.get(raw);
+        if (!target && /^\d+$/.test(raw)) target = entryByNumId.get(Number(raw));
+        if (!target) {
+          const numMatch = raw.match(/(\d+)$/);
+          if (numMatch) target = entryByNumId.get(Number(numMatch[1]));
+        }
+        if (target && target.id !== entry.id) targets.add(target.id);
+      }
+      return Array.from(targets);
+    };
+
+    const getEntryPreviewSummary = (entry) => {
+      if (!entry) return '';
+      if (entry.summary && entry.summary.trim()) return entry.summary.trim();
+      if (entry.promptQuestion && entry.promptQuestion.trim()) {
+        const replySnippet = entry.promptReply ? ` — Reply: ${entry.promptReply.trim().slice(0, 140)}` : '';
+        return `${entry.promptQuestion.trim()}${replySnippet}`;
+      }
+      if (Array.isArray(entry.keyTakeaways) && entry.keyTakeaways.length > 0) {
+        return entry.keyTakeaways.slice(0, 2).join(' • ');
+      }
+      if (entry.fullContent && entry.fullContent.trim()) {
+        const clean = entry.fullContent.replace(/[#*_>`\[\]]/g, '').replace(/\s+/g, ' ').trim();
+        return clean.length > 220 ? clean.slice(0, 217) + '…' : clean;
+      }
+      return 'No summary available yet.';
+    };
+
+    const hexToRgba = (hex, alpha) => {
+      if (!hex || typeof hex !== 'string') return `rgba(148, 163, 184, ${alpha})`;
+      const clean = hex.replace('#', '').trim();
+      if (clean.length === 3) {
+        const r = parseInt(clean[0] + clean[0], 16);
+        const g = parseInt(clean[1] + clean[1], 16);
+        const b = parseInt(clean[2] + clean[2], 16);
+        return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+      }
+      if (clean.length === 6) {
+        const r = parseInt(clean.slice(0, 2), 16);
+        const g = parseInt(clean.slice(2, 4), 16);
+        const b = parseInt(clean.slice(4, 6), 16);
+        return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+      }
+      return `rgba(148, 163, 184, ${alpha})`;
+    };
+
+    const ConnectionVisualizer3D = ({
+      entries,
+      filteredEntries,
+      activeEntryId,
+      theme,
+      aiProvider,
+      apiKeys,
+      localEndpoint,
+      localModel,
+      model,
+      handleAiCall,
+      onSelectEntry,
+      onClose
+    }) => {
+      const containerRef = useRef(null);
+      const labelsLayerRef = useRef(null);
+      const graphInstanceRef = useRef(null);
+
+      // Controls state
+      const [scopeMode, setScopeMode] = useState(() =>
+        (filteredEntries && entries && filteredEntries.length < entries.length && filteredEntries.length > 0) ? 'filtered' : 'all'
+      );
+      const [taxonomyMode, setTaxonomyMode] = useState('hubs'); // 'hubs' | 'direct'
+      const [includeSeedsAndChats, setIncludeSeedsAndChats] = useState(false);
+      const [layers, setLayers] = useState({
+        refs: false,
+        projects: false,
+        categories: true,
+        tags: false,
+        ai: true
+      });
+      const [labelMode, setLabelMode] = useState('smart'); // 'smart' | 'hover'
+      const [controlsOpen, setControlsOpen] = useState(true);
+      const [searchText, setSearchText] = useState('');
+      const [filterBySearch, setFilterBySearch] = useState(false);
+
+      // In-graph filter state (defaults to Categories tab)
+      const [showFilterPanel, setShowFilterPanel] = useState(false);
+      const [filterTab, setFilterTab] = useState('categories'); // 'categories' | 'projects' | 'tags' | 'types' | 'ai'
+      const [filterTermQuery, setFilterTermQuery] = useState('');
+      const [selectedCategories, setSelectedCategories] = useState([]);
+      const [selectedProjects, setSelectedProjects] = useState([]);
+      const [selectedTags, setSelectedTags] = useState([]);
+      const [selectedTypes, setSelectedTypes] = useState([]);
+      const [hideIsolated, setHideIsolated] = useState(false);
+      const [aiMinStrength, setAiMinStrength] = useState(1);
+      const [aiRelationFilter, setAiRelationFilter] = useState(null);
+
+      // Selection & hover state
+      const [selectedNode, setSelectedNode] = useState(null);
+      const [selectedLink, setSelectedLink] = useState(null);
+      const [hoveredInfo, setHoveredInfo] = useState(null);
+      const [activeClusterIdx, setActiveClusterIdx] = useState(null);
+      const [showClustersPanel, setShowClustersPanel] = useState(false);
+
+      // AI state
+      const [aiLinks, setAiLinks] = useState([]);
+      const [aiClusters, setAiClusters] = useState([]);
+      const [aiMeta, setAiMeta] = useState({ updatedAt: null, fingerprint: '', modelUsed: '' });
+      const [isDiscoveringAi, setIsDiscoveringAi] = useState(false);
+      const [aiError, setAiError] = useState('');
+      const [neighborhoodSummaries, setNeighborhoodSummaries] = useState({});
+      const [isSummarizingNeighborhood, setIsSummarizingNeighborhood] = useState(false);
+      const [engineError, setEngineError] = useState('');
+
+      const highlightRef = useRef({
+        hoveredNodeId: null,
+        selectedNodeId: null,
+        selectedLinkKey: null,
+        neighborNodeIds: new Set(),
+        neighborLinkKeys: new Set(),
+        activeClusterIds: new Set(),
+        searchMatchIds: new Set()
+      });
+      const graphNodesRef = useRef([]);
+      const graphLinksRef = useRef([]);
+      const labelModeRef = useRef(labelMode);
+      labelModeRef.current = labelMode;
+
+      const hasAiConfigured = aiProvider === 'local'
+        ? Boolean(localEndpoint && localEndpoint.trim())
+        : Boolean(apiKeys && apiKeys.length > 0);
+
+      // Base entries from workspace scope (All vs Sidebar Filtered), used to compute filter facets
+      const baseScopedEntries = useMemo(() => {
+        const base = scopeMode === 'filtered' ? (filteredEntries || []) : (entries || []);
+        return base.filter(e => {
+          if (!e || e.id === 'entry-welcome') return false;
+          if (!includeSeedsAndChats && (isSeedEntry(e) || isAiChatEntry(e))) return false;
+          return true;
+        });
+      }, [entries, filteredEntries, scopeMode, includeSeedsAndChats]);
+
+      // Facet options computed from baseScopedEntries
+      const filterFacets = useMemo(() => {
+        const catMap = new Map();
+        const projMap = new Map();
+        const tagMap = new Map();
+        const typeMap = new Map();
+
+        const addTerm = (map, raw) => {
+          const clean = String(raw || '').trim();
+          if (!clean) return;
+          const k = clean.toLowerCase();
+          if (!map.has(k)) map.set(k, { key: k, label: clean, count: 0 });
+          map.get(k).count += 1;
+        };
+
+        baseScopedEntries.forEach(e => {
+          const et = getEntryType(e);
+          typeMap.set(et, (typeMap.get(et) || 0) + 1);
+          (Array.isArray(e.projects) ? e.projects : []).forEach(p => addTerm(projMap, p));
+          (Array.isArray(e.categories) ? e.categories : []).forEach(c => {
+            if (!isEntryTypeTaxonomy(c)) addTerm(catMap, c);
+          });
+          (Array.isArray(e.tags) ? e.tags : []).forEach(t => {
+            if (!isEntryTypeTaxonomy(t)) addTerm(tagMap, t);
+          });
+        });
+
+        const sortFacet = (map) => Array.from(map.values()).sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+        return {
+          categories: sortFacet(catMap),
+          projects: sortFacet(projMap),
+          tags: sortFacet(tagMap),
+          types: typeMap
+        };
+      }, [baseScopedEntries]);
+
+      // Apply in-graph filters to baseScopedEntries
+      const scopedEntries = useMemo(() => {
+        const catSet = new Set(selectedCategories);
+        const projSet = new Set(selectedProjects);
+        const tagSet = new Set(selectedTags);
+        const typeSet = new Set(selectedTypes);
+        const q = (filterBySearch ? searchText : '').trim().toLowerCase();
+
+        return baseScopedEntries.filter(e => {
+          if (typeSet.size > 0 && !typeSet.has(getEntryType(e))) return false;
+          if (catSet.size > 0) {
+            const cats = (Array.isArray(e.categories) ? e.categories : []).map(c => String(c || '').trim().toLowerCase());
+            if (!cats.some(c => catSet.has(c))) return false;
+          }
+          if (projSet.size > 0) {
+            const projs = (Array.isArray(e.projects) ? e.projects : []).map(p => String(p || '').trim().toLowerCase());
+            if (!projs.some(p => projSet.has(p))) return false;
+          }
+          if (tagSet.size > 0) {
+            const tags = (Array.isArray(e.tags) ? e.tags : []).map(t => String(t || '').trim().toLowerCase());
+            if (!tags.some(t => tagSet.has(t))) return false;
+          }
+          if (q) {
+            const hay = `${e.title || ''} ${e.summary || ''} ${e.numericId != null ? `#${e.numericId}` : ''} ${(e.keyTakeaways || []).join(' ')} ${(e.categories || []).join(' ')} ${(e.projects || []).join(' ')} ${(e.tags || []).join(' ')}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        });
+      }, [baseScopedEntries, selectedCategories, selectedProjects, selectedTags, selectedTypes, filterBySearch, searchText]);
+
+      const activeFilterCount = selectedCategories.length + selectedProjects.length + selectedTags.length + selectedTypes.length +
+        (hideIsolated ? 1 : 0) + (filterBySearch && searchText.trim() ? 1 : 0) + (aiMinStrength > 1 ? 1 : 0) + (aiRelationFilter ? 1 : 0);
+
+      const toggleFilterValue = (setter, value) => {
+        setter(prev => prev.includes(value) ? prev.filter(v => v !== value) : [...prev, value]);
+      };
+
+      const clearAllGraphFilters = () => {
+        setSelectedCategories([]);
+        setSelectedProjects([]);
+        setSelectedTags([]);
+        setSelectedTypes([]);
+        setHideIsolated(false);
+        setFilterBySearch(false);
+        setSearchText('');
+        setAiMinStrength(1);
+        setAiRelationFilter(null);
+      };
+
+      const scopeFingerprint = useMemo(() => {
+        const parts = scopedEntries
+          .map(e => `${e.id}:${e.updatedAt || e.createdAt || 0}`)
+          .sort();
+        return `${parts.length}|${parts.slice(0, 60).join(',')}`;
+      }, [scopedEntries]);
+
+      const entryMap = useMemo(() => {
+        const map = new Map();
+        scopedEntries.forEach(e => map.set(e.id, e));
+        return map;
+      }, [scopedEntries]);
+
+      // Load cached AI links on mount
+      useEffect(() => {
+        let cancelled = false;
+        const loadCache = async () => {
+          if (typeof idbKeyval === 'undefined') return;
+          try {
+            const cached = await idbKeyval.get(GRAPH_3D_CACHE_KEY);
+            if (!cancelled && cached && typeof cached === 'object') {
+              if (Array.isArray(cached.links)) setAiLinks(cached.links);
+              if (Array.isArray(cached.clusters)) setAiClusters(cached.clusters);
+              setAiMeta({
+                updatedAt: cached.updatedAt || null,
+                fingerprint: cached.fingerprint || '',
+                modelUsed: cached.modelUsed || ''
+              });
+            }
+          } catch (e) {}
+        };
+        loadCache();
+        return () => { cancelled = true; };
+      }, []);
+
+      // Close on Escape
+      useEffect(() => {
+        const onKey = (e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            if (selectedNode || selectedLink || activeClusterIdx !== null) {
+              setSelectedNode(null);
+              setSelectedLink(null);
+              setActiveClusterIdx(null);
+            } else {
+              onClose();
+            }
+          }
+        };
+        window.addEventListener('keydown', onKey, true);
+        return () => window.removeEventListener('keydown', onKey, true);
+      }, [onClose, selectedNode, selectedLink, activeClusterIdx]);
+
+      // Build Graph Data (Nodes + Links)
+      const { graphData, layerCounts } = useMemo(() => {
+        const nodes = [];
+        const links = [];
+        const counts = { refs: 0, projects: 0, categories: 0, tags: 0, ai: 0 };
+
+        const entryById = new Map();
+        const entryByNumId = new Map();
+        scopedEntries.forEach(e => {
+          entryById.set(e.id, e);
+          if (e.numericId !== undefined && e.numericId !== null) entryByNumId.set(Number(e.numericId), e);
+        });
+
+        const degreeMap = new Map();
+        const bumpDegree = (id, amt = 1) => degreeMap.set(id, (degreeMap.get(id) || 0) + amt);
+
+        // 1. Entry Nodes
+        scopedEntries.forEach(entry => {
+          const entryType = getEntryType(entry);
+          const color = (ENTRY_TYPE_ACCENTS[entryType] || ENTRY_TYPE_ACCENTS.note)[0];
+          nodes.push({
+            id: entry.id,
+            kind: 'entry',
+            entryType,
+            title: entry.title || 'Untitled',
+            numericId: entry.numericId,
+            summary: getEntryPreviewSummary(entry),
+            color,
+            entry,
+            val: 2.2
+          });
+        });
+
+        const addedLinkKeys = new Set();
+        const pushLink = (link) => {
+          const key = link.key;
+          if (addedLinkKeys.has(key)) return;
+          addedLinkKeys.add(key);
+          links.push(link);
+          bumpDegree(link.source, 1);
+          bumpDegree(link.target, 1);
+        };
+
+        // 2. Explicit [Ref: N] / [[kb-ref:ID]] Links
+        scopedEntries.forEach(entry => {
+          const refTargetIds = extractEntryExplicitRefs(entry, entryById, entryByNumId);
+          refTargetIds.forEach(targetId => {
+            counts.refs += 1;
+            if (!layers.refs) return;
+            pushLink({
+              key: `ref:${entry.id}->${targetId}`,
+              source: entry.id,
+              target: targetId,
+              kind: 'ref',
+              relationType: 'explicit-ref',
+              label: `Explicit reference [Ref: ${entryById.get(targetId)?.numericId || targetId}]`,
+              reason: `"${entry.title || 'Untitled'}" explicitly cites "${entryById.get(targetId)?.title || 'Untitled'}".`,
+              strength: 4,
+              color: '#fbbf24'
+            });
+          });
+        });
+
+        // 3. Taxonomy Links (Hubs vs Direct)
+        const taxBuckets = {
+          project: new Map(),
+          category: new Map(),
+          tag: new Map()
+        };
+
+        scopedEntries.forEach(entry => {
+          (Array.isArray(entry.projects) ? entry.projects : []).forEach(p => {
+            const clean = String(p || '').trim();
+            if (!clean) return;
+            const k = clean.toLowerCase();
+            if (!taxBuckets.project.has(k)) taxBuckets.project.set(k, { label: clean, ids: [] });
+            taxBuckets.project.get(k).ids.push(entry.id);
+          });
+          (Array.isArray(entry.categories) ? entry.categories : []).forEach(c => {
+            const clean = String(c || '').trim();
+            if (!clean || isEntryTypeTaxonomy(clean)) return;
+            const k = clean.toLowerCase();
+            if (!taxBuckets.category.has(k)) taxBuckets.category.set(k, { label: clean, ids: [] });
+            taxBuckets.category.get(k).ids.push(entry.id);
+          });
+          (Array.isArray(entry.tags) ? entry.tags : []).forEach(t => {
+            const clean = String(t || '').trim();
+            if (!clean || isEntryTypeTaxonomy(clean)) return;
+            const k = clean.toLowerCase();
+            if (!taxBuckets.tag.has(k)) taxBuckets.tag.set(k, { label: clean, ids: [] });
+            taxBuckets.tag.get(k).ids.push(entry.id);
+          });
+        });
+
+        const taxTypes = [
+          { type: 'project', layerKey: 'projects', prefix: 'Project: ', color: TAXONOMY_COLORS.project, selectedList: selectedProjects },
+          { type: 'category', layerKey: 'categories', prefix: 'Category: ', color: TAXONOMY_COLORS.category, selectedList: selectedCategories },
+          { type: 'tag', layerKey: 'tags', prefix: '#', color: TAXONOMY_COLORS.tag, selectedList: selectedTags }
+        ];
+
+        const directPairMap = new Map();
+
+        taxTypes.forEach(({ type, layerKey, prefix, color, selectedList }) => {
+          const bucket = taxBuckets[type];
+          const selectedSet = selectedList.length > 0 ? new Set(selectedList) : null;
+          bucket.forEach((item, normKey) => {
+            if (selectedSet && !selectedSet.has(normKey)) return;
+            // Only meaningfully connect taxonomies shared by >= 2 entries (or >= 1 when explicitly filtered or projects in hubs mode)
+            const minCount = (selectedSet || (taxonomyMode === 'hubs' && type === 'project')) ? 1 : 2;
+            if (item.ids.length < minCount) return;
+
+            counts[layerKey] += item.ids.length;
+            if (!layers[layerKey]) return;
+
+            if (taxonomyMode === 'hubs') {
+              const hubId = `tax:${type}:${normKey}`;
+              nodes.push({
+                id: hubId,
+                kind: 'taxonomy',
+                taxonomyType: type,
+                title: `${prefix}${item.label}`,
+                rawLabel: item.label,
+                memberIds: item.ids,
+                summary: `${type.charAt(0).toUpperCase() + type.slice(1)} hub linking ${item.ids.length} ${item.ids.length === 1 ? 'entry' : 'entries'}.`,
+                color,
+                val: 3.5 + Math.min(item.ids.length * 0.55, 7)
+              });
+              item.ids.forEach(entryId => {
+                pushLink({
+                  key: `tax:${type}:${normKey}:${entryId}`,
+                  source: entryId,
+                  target: hubId,
+                  kind: type,
+                  taxonomyLabel: item.label,
+                  relationType: `shared-${type}`,
+                  label: `${prefix}${item.label}`,
+                  reason: `Categorized under ${type} "${item.label}".`,
+                  strength: type === 'project' ? 2.5 : type === 'category' ? 1.8 : 1.2,
+                  color
+                });
+              });
+            } else {
+              // Direct shared-taxonomy links (cap very broad tags to avoid hairball explosion)
+              const ids = item.ids.slice(0, 18);
+              for (let i = 0; i < ids.length; i++) {
+                for (let j = i + 1; j < ids.length; j++) {
+                  const a = ids[i] < ids[j] ? ids[i] : ids[j];
+                  const b = ids[i] < ids[j] ? ids[j] : ids[i];
+                  const pairKey = `direct:${a}::${b}`;
+                  if (!directPairMap.has(pairKey)) {
+                    directPairMap.set(pairKey, { source: a, target: b, shared: [], topType: type, color });
+                  }
+                  const rec = directPairMap.get(pairKey);
+                  rec.shared.push({ type, label: item.label });
+                  if (type === 'project') { rec.topType = 'project'; rec.color = TAXONOMY_COLORS.project; }
+                }
+              }
+            }
+          });
+        });
+
+        if (taxonomyMode === 'direct') {
+          directPairMap.forEach((rec, pairKey) => {
+            const labels = rec.shared.map(s => `${s.type === 'tag' ? '#' : ''}${s.label}`).join(', ');
+            pushLink({
+              key: pairKey,
+              source: rec.source,
+              target: rec.target,
+              kind: rec.topType,
+              relationType: `shared-${rec.topType}`,
+              sharedTaxonomies: rec.shared,
+              label: `Shared: ${labels}`,
+              reason: `Connected via shared taxonomies: ${labels}.`,
+              strength: Math.min(4, 1 + rec.shared.length * 0.7),
+              color: rec.color
+            });
+          });
+        }
+
+        // 4. LLM-Reasoned Semantic Links
+        aiLinks.forEach((al, idx) => {
+          if (!al || !al.sourceId || !al.targetId || al.sourceId === al.targetId) return;
+          if (!entryById.has(al.sourceId) || !entryById.has(al.targetId)) return;
+          const strength = Math.max(1, Math.min(5, Number(al.strength) || 3));
+          const relKey = String(al.relationType || 'related').toLowerCase();
+          if (strength < aiMinStrength) return;
+          if (aiRelationFilter && relKey !== aiRelationFilter) return;
+          counts.ai += 1;
+          if (!layers.ai) return;
+          const a = al.sourceId < al.targetId ? al.sourceId : al.targetId;
+          const b = al.sourceId < al.targetId ? al.targetId : al.sourceId;
+          const relStyle = AI_RELATION_STYLES[relKey] || AI_RELATION_STYLES.related;
+          pushLink({
+            key: `ai:${a}::${b}:${idx}`,
+            source: al.sourceId,
+            target: al.targetId,
+            kind: 'ai',
+            relationType: relKey,
+            relationLabel: relStyle.label,
+            reason: al.reason || 'Conceptually related entries discovered by AI.',
+            strength,
+            label: `${relStyle.label}: ${al.reason || ''}`,
+            color: relStyle.color
+          });
+        });
+
+        // Scale node sizes gently by degree
+        nodes.forEach(n => {
+          const deg = degreeMap.get(n.id) || 0;
+          n.degree = deg;
+          if (n.kind === 'entry') {
+            n.val = 1.8 + Math.min(deg * 0.65, 8.5) + (n.entry?.summary ? 0.6 : 0);
+          }
+        });
+
+        const finalNodes = hideIsolated ? nodes.filter(n => (n.degree || 0) > 0) : nodes;
+        return { graphData: { nodes: finalNodes, links }, layerCounts: counts };
+      }, [scopedEntries, layers, taxonomyMode, aiLinks, selectedCategories, selectedProjects, selectedTags, hideIsolated, aiMinStrength, aiRelationFilter]);
+
+      // Helper to resolve theme-aware canvas background & text colors
+      const getThemeCanvasColors = useCallback(() => {
+        const cs = getComputedStyle(document.documentElement);
+        const bg = (cs.getPropertyValue('--bg-main') || '#141414').trim();
+        const text = (cs.getPropertyValue('--text-main') || '#e3e3dc').trim();
+        const isLight = theme === 'light' || theme === 'sepia' || bg.toLowerCase().startsWith('#f') || bg.toLowerCase().startsWith('#e');
+        return { bg, text, isLight };
+      }, [theme]);
+
+      // Refresh visual highlight accessors without restarting physics
+      const refreshGraphAppearance = useCallback(() => {
+        const g = graphInstanceRef.current;
+        if (!g) return;
+        g.nodeColor(g.nodeColor())
+         .linkColor(g.linkColor())
+         .linkWidth(g.linkWidth())
+         .linkDirectionalParticles(g.linkDirectionalParticles());
+      }, []);
+
+      // Update highlightRef whenever selection, hover, search, or cluster changes
+      useEffect(() => {
+        const h = highlightRef.current;
+        h.selectedNodeId = selectedNode ? selectedNode.id : null;
+        h.selectedLinkKey = selectedLink ? selectedLink.key : null;
+
+        // Search matches (only highlight when not already isolating via filterBySearch)
+        const q = (!filterBySearch ? searchText : '').trim().toLowerCase();
+        const searchIds = new Set();
+        if (q) {
+          graphNodesRef.current.forEach(n => {
+            const hay = `${n.title || ''} ${n.summary || ''} ${(n.entry?.tags || []).join(' ')} ${(n.entry?.categories || []).join(' ')} ${(n.entry?.projects || []).join(' ')}`.toLowerCase();
+            if (hay.includes(q)) searchIds.add(n.id);
+          });
+        }
+        h.searchMatchIds = searchIds;
+
+        // Active cluster matches
+        const clusterIds = new Set();
+        if (activeClusterIdx !== null && aiClusters[activeClusterIdx]) {
+          (aiClusters[activeClusterIdx].entryIds || []).forEach(id => clusterIds.add(id));
+        }
+        h.activeClusterIds = clusterIds;
+
+        // 1-hop neighborhood of selectedNode or selectedLink
+        const nNodes = new Set();
+        const nLinks = new Set();
+        if (selectedNode) {
+          nNodes.add(selectedNode.id);
+          graphLinksRef.current.forEach(l => {
+            const sId = typeof l.source === 'object' ? l.source.id : l.source;
+            const tId = typeof l.target === 'object' ? l.target.id : l.target;
+            if (sId === selectedNode.id || tId === selectedNode.id) {
+              nNodes.add(sId);
+              nNodes.add(tId);
+              nLinks.add(l.key);
+            }
+          });
+        } else if (selectedLink) {
+          const sId = typeof selectedLink.source === 'object' ? selectedLink.source.id : selectedLink.source;
+          const tId = typeof selectedLink.target === 'object' ? selectedLink.target.id : selectedLink.target;
+          nNodes.add(sId);
+          nNodes.add(tId);
+          nLinks.add(selectedLink.key);
+        }
+        h.neighborNodeIds = nNodes;
+        h.neighborLinkKeys = nLinks;
+
+        refreshGraphAppearance();
+      }, [selectedNode, selectedLink, searchText, filterBySearch, activeClusterIdx, aiClusters, refreshGraphAppearance]);
+
+      // Smooth camera fly-to helper
+      const flyToNode = useCallback((node, distance = 145) => {
+        const g = graphInstanceRef.current;
+        if (!g || !node || typeof node.x !== 'number') return;
+        const distRatio = 1 + distance / Math.max(Math.hypot(node.x, node.y, node.z), 1);
+        const newPos = (node.x || node.y || node.z)
+          ? { x: node.x * distRatio, y: node.y * distRatio, z: node.z * distRatio }
+          : { x: 0, y: 0, z: distance };
+        g.cameraPosition(newPos, { x: node.x, y: node.y, z: node.z }, 850);
+      }, []);
+
+      const flyToCluster = useCallback((cluster) => {
+        const g = graphInstanceRef.current;
+        if (!g || !cluster || !Array.isArray(cluster.entryIds)) return;
+        const idSet = new Set(cluster.entryIds);
+        const pts = graphNodesRef.current.filter(n => idSet.has(n.id) && typeof n.x === 'number');
+        if (pts.length === 0) return;
+        const cx = pts.reduce((a, p) => a + p.x, 0) / pts.length;
+        const cy = pts.reduce((a, p) => a + p.y, 0) / pts.length;
+        const cz = pts.reduce((a, p) => a + p.z, 0) / pts.length;
+        const maxR = Math.max(60, ...pts.map(p => Math.hypot(p.x - cx, p.y - cy, p.z - cz)));
+        const dist = maxR * 2.4 + 90;
+        const len = Math.max(Math.hypot(cx, cy, cz), 1);
+        g.cameraPosition(
+          { x: cx + (cx / len) * dist, y: cy + (cy / len) * dist + 25, z: cz + (cz / len) * dist },
+          { x: cx, y: cy, z: cz },
+          950
+        );
+      }, []);
+
+      const resetCamera = useCallback(() => {
+        const g = graphInstanceRef.current;
+        if (!g) return;
+        g.zoomToFit(700, 60);
+      }, []);
+
+      // Mount & configure 3d-force-graph once
+      useEffect(() => {
+        const container = containerRef.current;
+        if (!container) return;
+        if (typeof window.ForceGraph3D !== 'function') {
+          setEngineError('3D engine (3d-force-graph) could not be loaded. Check your internet connection and reload.');
+          return;
+        }
+        setEngineError('');
+        const { bg, isLight } = getThemeCanvasColors();
+
+        const Graph = window.ForceGraph3D()(container)
+          .backgroundColor(bg)
+          .showNavInfo(false)
+          .nodeResolution(16)
+          .nodeRelSize(4.2)
+          .nodeOpacity(0.94)
+          .nodeVal(node => node.val || 2.5)
+          .nodeColor(node => {
+            const h = highlightRef.current;
+            const hasFocus = Boolean(
+              h.selectedNodeId || h.selectedLinkKey || h.activeClusterIds.size > 0 || h.searchMatchIds.size > 0
+            );
+            if (!hasFocus) {
+              if (h.hoveredNodeId && h.hoveredNodeId === node.id) return '#ffffff';
+              return node.color;
+            }
+            const isHighlighted =
+              node.id === h.selectedNodeId ||
+              node.id === h.hoveredNodeId ||
+              h.neighborNodeIds.has(node.id) ||
+              h.activeClusterIds.has(node.id) ||
+              h.searchMatchIds.has(node.id);
+            if (isHighlighted) return node.color;
+            return isLight ? 'rgba(148, 163, 184, 0.22)' : 'rgba(100, 116, 139, 0.16)';
+          })
+          .linkCurvature(link => link.kind === 'ai' ? 0.22 : link.kind === 'ref' ? 0.1 : 0)
+          .linkOpacity(0.75)
+          .linkWidth(link => {
+            const h = highlightRef.current;
+            const isSelected = h.selectedLinkKey === link.key || h.neighborLinkKeys.has(link.key);
+            if (isSelected) return link.kind === 'ai' ? 2.6 : 2.1;
+            if (link.kind === 'ai') return 0.9 + (link.strength || 3) * 0.28;
+            if (link.kind === 'ref') return 1.5;
+            return 0.7;
+          })
+          .linkColor(link => {
+            const h = highlightRef.current;
+            const hasFocus = Boolean(
+              h.selectedNodeId || h.selectedLinkKey || h.activeClusterIds.size > 0 || h.searchMatchIds.size > 0
+            );
+            const sId = typeof link.source === 'object' ? link.source.id : link.source;
+            const tId = typeof link.target === 'object' ? link.target.id : link.target;
+
+            if (hasFocus) {
+              const active =
+                h.selectedLinkKey === link.key ||
+                h.neighborLinkKeys.has(link.key) ||
+                (h.activeClusterIds.has(sId) && h.activeClusterIds.has(tId)) ||
+                (h.searchMatchIds.has(sId) || h.searchMatchIds.has(tId));
+              if (!active) return isLight ? 'rgba(148, 163, 184, 0.08)' : 'rgba(100, 116, 139, 0.07)';
+              return hexToRgba(link.color, 0.95);
+            }
+            const alpha = link.kind === 'ai' ? 0.78 : link.kind === 'ref' ? 0.72 : 0.32;
+            return hexToRgba(link.color, alpha);
+          })
+          .linkDirectionalParticles(link => {
+            const h = highlightRef.current;
+            if (h.selectedLinkKey === link.key || h.neighborLinkKeys.has(link.key)) {
+              return link.kind === 'ai' || link.kind === 'ref' ? 4 : 2;
+            }
+            if (link.kind === 'ai') return Math.max(1, Math.min(3, Math.round((link.strength || 3) / 2)));
+            if (link.kind === 'ref') return 2;
+            return 0;
+          })
+          .linkDirectionalParticleSpeed(link => link.kind === 'ai' ? 0.005 : 0.004)
+          .linkDirectionalParticleWidth(link => link.kind === 'ai' ? 2.4 : 1.8)
+          .onNodeHover(node => {
+            container.style.cursor = node ? 'pointer' : 'grab';
+            highlightRef.current.hoveredNodeId = node ? node.id : null;
+            if (node) {
+              setHoveredInfo({ kind: 'node', item: node });
+            } else {
+              setHoveredInfo(prev => (prev && prev.kind === 'node' ? null : prev));
+            }
+            refreshGraphAppearance();
+          })
+          .onLinkHover(link => {
+            container.style.cursor = link ? 'pointer' : 'grab';
+            if (link) {
+              setHoveredInfo({ kind: 'link', item: link });
+            } else {
+              setHoveredInfo(prev => (prev && prev.kind === 'link' ? null : prev));
+            }
+          })
+          .onNodeClick(node => {
+            if (!node) return;
+            setSelectedLink(null);
+            setActiveClusterIdx(null);
+            setSelectedNode(node);
+            flyToNode(node);
+          })
+          .onLinkClick(link => {
+            if (!link) return;
+            setSelectedNode(null);
+            setActiveClusterIdx(null);
+            setSelectedLink(link);
+          })
+          .onBackgroundClick(() => {
+            setSelectedNode(null);
+            setSelectedLink(null);
+            setActiveClusterIdx(null);
+          });
+
+        // Tune 3D force spacing so clusters breathe comfortably
+        try {
+          const charge = Graph.d3Force('charge');
+          if (charge && typeof charge.strength === 'function') charge.strength(-120);
+          const linkForce = Graph.d3Force('link');
+          if (linkForce && typeof linkForce.distance === 'function') {
+            linkForce.distance(l => l.kind === 'ai' ? 68 : l.kind === 'ref' ? 48 : 56);
+          }
+        } catch (e) {}
+
+        graphInstanceRef.current = Graph;
+
+        // Resize observer
+        const updateSize = () => {
+          if (!container || !graphInstanceRef.current) return;
+          graphInstanceRef.current.width(container.clientWidth).height(container.clientHeight);
+        };
+        updateSize();
+        const ro = new ResizeObserver(updateSize);
+        ro.observe(container);
+
+        // 2D Screen-space smart labels loop (zero React re-renders per frame)
+        let rafId = null;
+        const labelPool = [];
+        const MAX_LABELS = 26;
+        const layerEl = labelsLayerRef.current;
+        if (layerEl) {
+          layerEl.innerHTML = '';
+          for (let i = 0; i < MAX_LABELS; i++) {
+            const div = document.createElement('div');
+            div.className = 'viz3d-floating-label';
+            div.style.display = 'none';
+            layerEl.appendChild(div);
+            labelPool.push(div);
+          }
+        }
+
+        const renderLabels = () => {
+          rafId = requestAnimationFrame(renderLabels);
+          const g = graphInstanceRef.current;
+          if (!g || !layerEl || !container) return;
+          const nodes = graphNodesRef.current;
+          if (!nodes || nodes.length === 0) return;
+
+          const h = highlightRef.current;
+          const mode = labelModeRef.current;
+          const cam = g.camera();
+          const controls = g.controls();
+          if (!cam || !controls) return;
+
+          const fx = controls.target.x - cam.position.x;
+          const fy = controls.target.y - cam.position.y;
+          const fz = controls.target.z - cam.position.z;
+          const cw = container.clientWidth;
+          const ch = container.clientHeight;
+
+          // Prioritize which nodes get crisp labels
+          const prioritized = [];
+          const seen = new Set();
+          const pushCandidate = (n, priority) => {
+            if (!n || seen.has(n.id) || typeof n.x !== 'number') return;
+            const dx = n.x - cam.position.x;
+            const dy = n.y - cam.position.y;
+            const dz = n.z - cam.position.z;
+            if ((dx * fx + dy * fy + dz * fz) <= 0) return;
+            seen.add(n.id);
+            prioritized.push({ n, priority });
+          };
+
+          nodes.forEach(n => {
+            if (n.id === h.hoveredNodeId) pushCandidate(n, 100);
+            else if (n.id === h.selectedNodeId) pushCandidate(n, 95);
+            else if (h.neighborNodeIds.has(n.id)) pushCandidate(n, 80);
+            else if (h.activeClusterIds.has(n.id)) pushCandidate(n, 75);
+            else if (h.searchMatchIds.has(n.id)) pushCandidate(n, 70);
+            else if (mode === 'smart') {
+              if (n.kind === 'taxonomy') pushCandidate(n, 50 + Math.min(n.degree || 0, 20));
+              else if ((n.degree || 0) >= 2 || nodes.length <= 24) pushCandidate(n, 20 + Math.min(n.degree || 0, 20));
+            }
+          });
+
+          prioritized.sort((a, b) => b.priority - a.priority);
+
+          let slot = 0;
+          for (let i = 0; i < prioritized.length && slot < MAX_LABELS; i++) {
+            const { n, priority } = prioritized[i];
+            const coords = g.graph2ScreenCoords(n.x, n.y, n.z);
+            if (!coords || coords.x < 24 || coords.x > cw - 24 || coords.y < 52 || coords.y > ch - 24) continue;
+            const el = labelPool[slot++];
+            const isPrimary = priority >= 90;
+            const isTax = n.kind === 'taxonomy';
+            const shortTitle = (n.title || 'Untitled').length > 30 ? (n.title || 'Untitled').slice(0, 28) + '…' : (n.title || 'Untitled');
+            if (el.textContent !== shortTitle) el.textContent = shortTitle;
+            el.style.display = 'block';
+            el.style.transform = `translate3d(${Math.round(coords.x)}px, ${Math.round(coords.y - 14)}px, 0) translate(-50%, -100%)`;
+            el.style.borderColor = isPrimary ? n.color : (isTax ? hexToRgba(n.color, 0.55) : 'var(--border)');
+            el.style.opacity = isPrimary ? '1' : (priority >= 70 ? '0.94' : '0.78');
+            el.style.fontWeight = isPrimary || isTax ? '600' : '500';
+          }
+          for (let j = slot; j < MAX_LABELS; j++) {
+            if (labelPool[j].style.display !== 'none') labelPool[j].style.display = 'none';
+          }
+        };
+        rafId = requestAnimationFrame(renderLabels);
+
+        return () => {
+          if (rafId) cancelAnimationFrame(rafId);
+          ro.disconnect();
+          try {
+            if (typeof Graph._destructor === 'function') Graph._destructor();
+          } catch (e) {}
+          graphInstanceRef.current = null;
+          if (container) container.innerHTML = '';
+        };
+      }, []);
+
+      // Update background when theme changes
+      useEffect(() => {
+        const g = graphInstanceRef.current;
+        if (!g) return;
+        const { bg } = getThemeCanvasColors();
+        g.backgroundColor(bg);
+      }, [theme, getThemeCanvasColors]);
+
+      // Push graphData updates to 3d-force-graph (only when structure actually changes)
+      useEffect(() => {
+        const g = graphInstanceRef.current;
+        if (!g) return;
+        // Clone node/link objects so d3-force can mutate x/y/z cleanly while preserving prior positions
+        const prevPos = new Map();
+        graphNodesRef.current.forEach(n => {
+          if (typeof n.x === 'number') prevPos.set(n.id, { x: n.x, y: n.y, z: n.z });
+        });
+        const clonedNodes = graphData.nodes.map(n => {
+          const p = prevPos.get(n.id);
+          return p ? { ...n, x: p.x, y: p.y, z: p.z } : { ...n };
+        });
+        const clonedLinks = graphData.links.map(l => ({ ...l }));
+        graphNodesRef.current = clonedNodes;
+        graphLinksRef.current = clonedLinks;
+        g.graphData({ nodes: clonedNodes, links: clonedLinks });
+
+        // Keep selected node reference synced
+        setSelectedNode(prev => prev ? (clonedNodes.find(n => n.id === prev.id) || null) : null);
+      }, [graphData]);
+
+      // Focus activeEntryId on initial open if present
+      useEffect(() => {
+        if (!activeEntryId) return;
+        const t = setTimeout(() => {
+          const target = graphNodesRef.current.find(n => n.id === activeEntryId);
+          if (target) {
+            setSelectedNode(target);
+            flyToNode(target, 165);
+          }
+        }, 700);
+        return () => clearTimeout(t);
+      }, []);
+
+      // Discover LLM-Reasoned Links & Thematic Clusters
+      const discoverAiConnections = async () => {
+        if (!hasAiConfigured) {
+          setAiError('Configure your Gemini API key or Local AI endpoint in Settings first.');
+          return;
+        }
+        // Respect Knowledge Epistemology: prioritize Notes & Prompts (User Knowledge) + Web/Media/Txt (External Context), exclude Seeds/AI Chats
+        const eligible = scopedEntries.filter(e => !isSeedEntry(e) && !isAiChatEntry(e));
+        if (eligible.length < 2) {
+          setAiError('Need at least 2 notes or knowledge entries in view to discover semantic connections.');
+          return;
+        }
+
+        setIsDiscoveringAi(true);
+        setAiError('');
+        try {
+          // Prioritize entries that have summaries/takeaways and recent updates; cap at 70 for crisp, fast reasoning
+          const prioritized = [...eligible]
+            .sort((a, b) => {
+              const aRich = (a.summary ? 2 : 0) + ((a.keyTakeaways?.length || 0) > 0 ? 1 : 0);
+              const bRich = (b.summary ? 2 : 0) + ((b.keyTakeaways?.length || 0) > 0 ? 1 : 0);
+              if (bRich !== aRich) return bRich - aRich;
+              return (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0);
+            })
+            .slice(0, 70);
+
+          const catalogText = prioritized.map(e => {
+            const eType = getEntryType(e);
+            const provenance = (eType === 'note' || eType === 'prompt') ? 'USER KNOWLEDGE' : 'EXTERNAL CONTEXT';
+            const tax = [
+              e.projects?.length ? `Projects: ${e.projects.join(', ')}` : '',
+              e.categories?.length ? `Categories: ${e.categories.join(', ')}` : '',
+              e.tags?.length ? `Tags: ${e.tags.slice(0, 5).join(', ')}` : ''
+            ].filter(Boolean).join(' | ');
+            const sum = getEntryPreviewSummary(e).slice(0, 260);
+            const tk = Array.isArray(e.keyTakeaways) && e.keyTakeaways.length > 0
+              ? ` Takeaways: ${e.keyTakeaways.slice(0, 2).join(' ; ').slice(0, 220)}`
+              : '';
+            return `[ID: ${e.id}] (${eType}, ${provenance}) "${e.title || 'Untitled'}"${tax ? ` [${tax}]` : ''} — ${sum}${tk}`;
+          }).join('\n');
+
+          const targetLinkCount = Math.min(35, Math.max(8, Math.round(prioritized.length * 0.75)));
+          const prompt = `You are a knowledge-graph synthesizer analyzing a personal knowledge base.
+Entries marked [USER KNOWLEDGE] are the user's own notes and prompt reflections. Entries marked [EXTERNAL CONTEXT] are third-party web articles, media, or text references.
+
+Catalog (${prioritized.length} entries):
+${catalogText}
+
+Task:
+1. Discover up to ${targetLinkCount} high-signal, NON-OBVIOUS conceptual links between pairs of entries using their exact IDs (e.g. "entry-...").
+   - Prefer meaningful relationships: tensions/contradictions, one idea building on another, external context providing evidence for a user note, cause-and-effect, or unexpected cross-project bridges.
+   - Do NOT invent trivial links solely because two notes share an identical tag.
+   - For each link, provide: sourceId, targetId, relationType (one of: "tension", "builds-on", "evidence", "bridge", "cause-effect", "synthesis"), strength (integer 1 to 5), and reason (1 concise sentence explaining WHY they connect).
+2. Identify 2 to 6 overarching thematic clusters across these entries.
+   - For each cluster, provide: name (2-5 words), summary (1-2 crisp sentences synthesizing the theme across those notes), and entryIds (array of exact IDs belonging to the cluster).
+
+Return ONLY valid JSON with exact top-level keys "links" and "clusters".`;
+
+          const payload = {
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            generationConfig: {
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: 'OBJECT',
+                properties: {
+                  links: {
+                    type: 'ARRAY',
+                    items: {
+                      type: 'OBJECT',
+                      properties: {
+                        sourceId: { type: 'STRING' },
+                        targetId: { type: 'STRING' },
+                        relationType: { type: 'STRING' },
+                        strength: { type: 'INTEGER' },
+                        reason: { type: 'STRING' }
+                      },
+                      required: ['sourceId', 'targetId', 'relationType', 'strength', 'reason']
+                    }
+                  },
+                  clusters: {
+                    type: 'ARRAY',
+                    items: {
+                      type: 'OBJECT',
+                      properties: {
+                        name: { type: 'STRING' },
+                        summary: { type: 'STRING' },
+                        entryIds: { type: 'ARRAY', items: { type: 'STRING' } }
+                      },
+                      required: ['name', 'summary', 'entryIds']
+                    }
+                  }
+                },
+                required: ['links', 'clusters']
+              },
+              temperature: 0.35,
+              maxOutputTokens: 8192
+            }
+          };
+
+          const result = await handleAiCall(payload, model);
+          const rawText = getCandidateText(result.candidates?.[0]);
+          const parsed = parseGraphAiJson(rawText);
+
+          if (!parsed) {
+            throw new Error('AI returned an unexpected format. Try again or switch to a stronger model in Settings.');
+          }
+
+          const validIdSet = new Set(prioritized.map(e => e.id));
+          const cleanLinks = (Array.isArray(parsed.links) ? parsed.links : [])
+            .filter(l => l && validIdSet.has(l.sourceId) && validIdSet.has(l.targetId) && l.sourceId !== l.targetId)
+            .map(l => ({
+              sourceId: l.sourceId,
+              targetId: l.targetId,
+              relationType: String(l.relationType || 'bridge').toLowerCase(),
+              strength: Math.max(1, Math.min(5, Number(l.strength) || 3)),
+              reason: String(l.reason || '').trim()
+            }));
+
+          const cleanClusters = (Array.isArray(parsed.clusters) ? parsed.clusters : [])
+            .map(c => ({
+              name: String(c?.name || 'Untitled Theme').trim(),
+              summary: String(c?.summary || '').trim(),
+              entryIds: (Array.isArray(c?.entryIds) ? c.entryIds : []).filter(id => validIdSet.has(id))
+            }))
+            .filter(c => c.entryIds.length >= 2);
+
+          const meta = {
+            updatedAt: Date.now(),
+            fingerprint: scopeFingerprint,
+            modelUsed: aiProvider === 'local' ? (localModel || 'Local AI') : model
+          };
+
+          setAiLinks(cleanLinks);
+          setAiClusters(cleanClusters);
+          setAiMeta(meta);
+          setLayers(prev => ({ ...prev, ai: true }));
+          if (cleanClusters.length > 0) setShowClustersPanel(true);
+
+          if (typeof idbKeyval !== 'undefined') {
+            await idbKeyval.set(GRAPH_3D_CACHE_KEY, {
+              links: cleanLinks,
+              clusters: cleanClusters,
+              ...meta
+            }).catch(() => {});
+          }
+        } catch (err) {
+          setAiError(err?.message || 'Failed to discover AI connections.');
+        } finally {
+          setIsDiscoveringAi(false);
+        }
+      };
+
+      const clearAiCache = async () => {
+        setAiLinks([]);
+        setAiClusters([]);
+        setActiveClusterIdx(null);
+        setShowClustersPanel(false);
+        setAiMeta({ updatedAt: null, fingerprint: '', modelUsed: '' });
+        if (typeof idbKeyval !== 'undefined') {
+          await idbKeyval.del(GRAPH_3D_CACHE_KEY).catch(() => {});
+        }
+      };
+
+      // Compute connections for the currently selected node (for Inspector Panel)
+      const selectedNodeConnections = useMemo(() => {
+        if (!selectedNode) return { ai: [], refs: [], taxonomy: [] };
+        const ai = [];
+        const refs = [];
+        const taxonomy = [];
+        const nodeById = new Map(graphNodesRef.current.map(n => [n.id, n]));
+
+        graphLinksRef.current.forEach(l => {
+          const sId = typeof l.source === 'object' ? l.source.id : l.source;
+          const tId = typeof l.target === 'object' ? l.target.id : l.target;
+          if (sId !== selectedNode.id && tId !== selectedNode.id) return;
+          const otherId = sId === selectedNode.id ? tId : sId;
+          const otherNode = nodeById.get(otherId);
+          if (!otherNode) return;
+          const item = { link: l, other: otherNode, direction: sId === selectedNode.id ? 'out' : 'in' };
+          if (l.kind === 'ai') ai.push(item);
+          else if (l.kind === 'ref') refs.push(item);
+          else taxonomy.push(item);
+        });
+        ai.sort((a, b) => (b.link.strength || 0) - (a.link.strength || 0));
+        return { ai, refs, taxonomy };
+      }, [selectedNode, graphData, aiLinks]);
+
+      // Summarize Selected Node's 3D Neighborhood with AI
+      const summarizeNeighborhood = async () => {
+        if (!selectedNode || !hasAiConfigured) return;
+        setIsSummarizingNeighborhood(true);
+        setAiError('');
+        try {
+          const neighborEntries = [];
+          const seenIds = new Set([selectedNode.id]);
+
+          const addNeighbor = (node, via) => {
+            if (!node || seenIds.has(node.id)) return;
+            if (node.kind === 'entry' && node.entry) {
+              seenIds.add(node.id);
+              neighborEntries.push({ entry: node.entry, via });
+            } else if (node.kind === 'taxonomy' && Array.isArray(node.memberIds)) {
+              node.memberIds.slice(0, 6).forEach(mid => {
+                const e = entryMap.get(mid);
+                if (e && !seenIds.has(e.id)) {
+                  seenIds.add(e.id);
+                  neighborEntries.push({ entry: e, via: node.title });
+                }
+              });
+            }
+          };
+
+          selectedNodeConnections.ai.forEach(c => addNeighbor(c.other, `AI ${c.link.relationLabel}: ${c.link.reason}`));
+          selectedNodeConnections.refs.forEach(c => addNeighbor(c.other, 'Explicit citation'));
+          selectedNodeConnections.taxonomy.forEach(c => addNeighbor(c.other, c.link.label || c.other.title));
+
+          const focalDesc = selectedNode.kind === 'entry'
+            ? `FOCAL ENTRY: "${selectedNode.title}" (${selectedNode.entryType})\nSummary: ${selectedNode.summary}`
+            : `FOCAL TAXONOMY HUB: "${selectedNode.title}" (${selectedNode.memberIds?.length || 0} entries)`;
+
+          const neighborsDesc = neighborEntries.slice(0, 12).map(({ entry, via }) =>
+            `- "${entry.title || 'Untitled'}" [${via}]: ${getEntryPreviewSummary(entry).slice(0, 220)}`
+          ).join('\n');
+
+          const prompt = `${focalDesc}
+
+CONNECTED NEIGHBORHOOD:
+${neighborsDesc || '(No connected neighbor entries found)'}
+
+Write a crisp 2-3 sentence executive synthesis explaining how these connected ideas relate, what core pattern or tension emerges across this neighborhood, and what insight stands out. Plain prose only, no markdown headings or bullet points.`;
+
+          const payload = {
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            generationConfig: { temperature: 0.4, maxOutputTokens: 400 }
+          };
+
+          const result = await handleAiCall(payload, model);
+          const text = (getCandidateText(result.candidates?.[0]) || '').trim();
+          if (text) {
+            setNeighborhoodSummaries(prev => ({ ...prev, [selectedNode.id]: text }));
+          }
+        } catch (err) {
+          setAiError(err?.message || 'Could not summarize neighborhood.');
+        } finally {
+          setIsSummarizingNeighborhood(false);
+        }
+      };
+
+      const focusNodeById = (id) => {
+        const target = graphNodesRef.current.find(n => n.id === id);
+        if (!target) return;
+        setSelectedLink(null);
+        setActiveClusterIdx(null);
+        setSelectedNode(target);
+        flyToNode(target);
+      };
+
+      const handleSearchSubmit = (e) => {
+        e.preventDefault();
+        const q = searchText.trim().toLowerCase();
+        if (!q) return;
+        const match = graphNodesRef.current.find(n =>
+          (n.title || '').toLowerCase().includes(q) || (n.summary || '').toLowerCase().includes(q)
+        );
+        if (match) {
+          setSelectedLink(null);
+          setSelectedNode(match);
+          flyToNode(match);
+        }
+      };
+
+      const activeCluster = activeClusterIdx !== null ? aiClusters[activeClusterIdx] : null;
+      const isAiCacheStale = Boolean(aiMeta.fingerprint && aiMeta.fingerprint !== scopeFingerprint && aiLinks.length > 0);
+
+      // Resolve endpoints of selectedLink for Edge Inspector
+      const selectedLinkEndpoints = useMemo(() => {
+        if (!selectedLink) return null;
+        const sId = typeof selectedLink.source === 'object' ? selectedLink.source.id : selectedLink.source;
+        const tId = typeof selectedLink.target === 'object' ? selectedLink.target.id : selectedLink.target;
+        const sourceNode = graphNodesRef.current.find(n => n.id === sId);
+        const targetNode = graphNodesRef.current.find(n => n.id === tId);
+        return { sourceNode, targetNode };
+      }, [selectedLink]);
+
+      return (
+        <div
+          className="fixed inset-0 z-[120] overflow-hidden select-none"
+          style={{ backgroundColor: 'var(--bg-main)', color: 'var(--text-main)' }}
+          role="dialog"
+          aria-modal="true"
+          aria-label="3D Connection Visualizer"
+        >
+          {/* 3D WebGL Canvas */}
+          <div ref={containerRef} className="absolute inset-0 w-full h-full" />
+
+          {/* Crisp 2D Projected Labels Overlay */}
+          <div ref={labelsLayerRef} className="absolute inset-0 pointer-events-none overflow-hidden z-[5]" />
+
+          {/* Engine Load Error Fallback */}
+          {engineError && (
+            <div className="absolute inset-0 flex items-center justify-center z-30 p-6">
+              <div className="viz3d-glass max-w-md p-6 rounded-xl text-center space-y-3">
+                <i className="fa-solid fa-triangle-exclamation text-2xl text-[var(--danger)]"></i>
+                <h3 className="text-sm font-bold">3D Engine Unavailable</h3>
+                <p className="text-xs text-[var(--text-muted)]">{engineError}</p>
+                <button type="button" onClick={onClose} className="btn-primary text-xs">Return to Ali Brain</button>
+              </div>
+            </div>
+          )}
+
+          {/* TOP BAR HUD */}
+          <div className="absolute top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+            {/* Top-Left: Brand + Search + Scope */}
+            <div className="flex items-center gap-2 pointer-events-auto flex-wrap">
+              <div className="viz3d-glass px-3 py-1.5 rounded-lg flex items-center gap-2">
+                <i className="fa-solid fa-circle-nodes text-[var(--accent)] text-xs"></i>
+                <span className="text-xs font-bold tracking-tight">3D Space</span>
+                <span className="text-[9px] font-mono uppercase tracking-wider px-1.5 py-0.5 rounded bg-[var(--accent)]/15 text-[var(--accent)] border border-[var(--accent)]/30">
+                  Experimental
+                </span>
+                <span className="text-[10px] font-mono text-[var(--text-muted)] pl-1 border-l border-[var(--border)]">
+                  {graphData.nodes.filter(n => n.kind === 'entry').length} entries &middot; {graphData.links.length} links
+                </span>
+              </div>
+
+              <form onSubmit={handleSearchSubmit} className="viz3d-glass rounded-lg flex items-center px-2.5 py-1 gap-1.5">
+                <i className="fa-solid fa-magnifying-glass text-[10px] text-[var(--text-muted)]"></i>
+                <input
+                  type="text"
+                  value={searchText}
+                  onChange={(e) => setSearchText(e.target.value)}
+                  placeholder={filterBySearch ? "Filter nodes..." : "Locate node or summary..."}
+                  className="bg-transparent border-none outline-none text-xs w-36 sm:w-44 text-[var(--text-main)] placeholder:text-[var(--text-muted)]"
+                />
+                {searchText && (
+                  <button type="button" onClick={() => setSearchText('')} className="text-[var(--text-muted)] hover:text-[var(--text-main)] text-[10px] cursor-pointer">
+                    <i className="fa-solid fa-xmark"></i>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setFilterBySearch(v => !v)}
+                  className={`px-1.5 py-0.5 rounded text-[9px] font-mono border transition-colors cursor-pointer ${
+                    filterBySearch
+                      ? 'bg-[var(--accent)]/20 border-[var(--accent)] text-[var(--accent)]'
+                      : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-main)]'
+                  }`}
+                  title={filterBySearch ? 'Search filters graph nodes (click to switch to highlight mode)' : 'Search highlights & locates (click to filter graph to matches)'}
+                >
+                  Filter
+                </button>
+              </form>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowFilterPanel(v => {
+                    const next = !v;
+                    if (next) setShowClustersPanel(false);
+                    return next;
+                  });
+                }}
+                className={`viz3d-glass px-2.5 py-1.5 rounded-lg text-xs flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  showFilterPanel || activeFilterCount > 0
+                    ? 'border-[var(--accent)] text-[var(--text-main)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
+                }`}
+                title="Filter 3D nodes by Category, Project, Tag, Entry Type, or AI Link"
+              >
+                <i className="fa-solid fa-filter text-[10px]" style={{ color: activeFilterCount > 0 ? 'var(--accent)' : undefined }}></i>
+                <span>Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}</span>
+              </button>
+
+              {activeFilterCount > 0 && (
+                <button
+                  type="button"
+                  onClick={clearAllGraphFilters}
+                  className="viz3d-glass px-2 py-1.5 rounded-lg text-[10px] font-mono text-[var(--danger)] hover:border-[var(--danger)] cursor-pointer"
+                  title="Clear all active 3D graph filters"
+                >
+                  Reset
+                </button>
+              )}
+
+              <div className="viz3d-glass p-0.5 rounded-lg flex items-center text-[10px] font-mono">
+                <button
+                  type="button"
+                  onClick={() => setScopeMode('filtered')}
+                  className={`px-2 py-1 rounded-md transition-colors cursor-pointer ${scopeMode === 'filtered' ? 'bg-[var(--bg-active)] text-[var(--text-main)] font-semibold' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'}`}
+                  title="Use currently filtered entries from sidebar"
+                >
+                  Filtered ({(filteredEntries || []).filter(e => e.id !== 'entry-welcome').length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScopeMode('all')}
+                  className={`px-2 py-1 rounded-md transition-colors cursor-pointer ${scopeMode === 'all' ? 'bg-[var(--bg-active)] text-[var(--text-main)] font-semibold' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'}`}
+                  title="Show entire knowledge base"
+                >
+                  All ({(entries || []).filter(e => e.id !== 'entry-welcome').length})
+                </button>
+              </div>
+            </div>
+
+            {/* Top-Right: AI Discovery + Clusters + Reset + Exit */}
+            <div className="flex items-center gap-2 pointer-events-auto">
+              <button
+                type="button"
+                onClick={discoverAiConnections}
+                disabled={isDiscoveringAi || scopedEntries.length < 2}
+                className="viz3d-ai-btn px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                title={hasAiConfigured ? 'Analyze summaries with AI to discover semantic links & clusters' : 'Configure Gemini or Local AI in Settings first'}
+              >
+                <i className={`fa-solid ${isDiscoveringAi ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'} text-[11px]`}></i>
+                <span>
+                  {isDiscoveringAi
+                    ? 'Reasoning links...'
+                    : aiLinks.length > 0
+                      ? (isAiCacheStale ? 'Refresh AI Links' : `AI Links (${layerCounts.ai})`)
+                      : 'Discover AI Links'}
+                </span>
+              </button>
+
+              {aiClusters.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowClustersPanel(v => {
+                      const next = !v;
+                      if (next) setShowFilterPanel(false);
+                      return next;
+                    });
+                  }}
+                  className={`viz3d-glass px-2.5 py-1.5 rounded-lg text-xs flex items-center gap-1.5 cursor-pointer transition-colors ${showClustersPanel ? 'border-[var(--accent)] text-[var(--text-main)]' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'}`}
+                  title="Toggle AI Thematic Clusters & Summaries"
+                >
+                  <i className="fa-solid fa-layer-group text-[11px] text-[#c084fc]"></i>
+                  <span>Clusters ({aiClusters.length})</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={resetCamera}
+                className="viz3d-glass w-8 h-8 rounded-lg flex items-center justify-center text-xs text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
+                title="Fit graph to view"
+                aria-label="Reset camera"
+              >
+                <i className="fa-solid fa-crosshairs"></i>
+              </button>
+
+              <button
+                type="button"
+                onClick={onClose}
+                className="viz3d-glass px-3 py-1.5 rounded-lg text-xs font-medium text-[var(--text-main)] hover:border-[var(--accent)] flex items-center gap-1.5 cursor-pointer"
+                title="Exit 3D Space (Esc)"
+              >
+                <i className="fa-solid fa-xmark"></i>
+                <span>Exit</span>
+              </button>
+            </div>
+          </div>
+
+          {/* AI ERROR BANNER */}
+          {aiError && (
+            <div className="absolute top-16 left-1/2 -translate-x-1/2 z-30 viz3d-glass px-3.5 py-2 rounded-lg border border-[var(--danger)]/50 text-xs flex items-center gap-2.5 max-w-lg">
+              <i className="fa-solid fa-circle-exclamation text-[var(--danger)]"></i>
+              <span className="text-[var(--text-main)]">{aiError}</span>
+              <button type="button" onClick={() => setAiError('')} className="text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer">
+                <i className="fa-solid fa-xmark"></i>
+              </button>
+            </div>
+          )}
+
+          {/* FILTER DRAWER (Top-Left, defaults to Categories) */}
+          {showFilterPanel && (
+            <div className="absolute top-14 left-3 z-20 w-80 max-w-[calc(100vw-24px)] max-h-[58vh] flex flex-col viz3d-glass rounded-xl overflow-hidden">
+              <div className="p-3 border-b border-[var(--border)] flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                  <i className="fa-solid fa-filter text-[var(--accent)]"></i>
+                  <span>Filter 3D Graph</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  {activeFilterCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={clearAllGraphFilters}
+                      className="text-[10px] text-[var(--danger)] hover:underline cursor-pointer"
+                    >
+                      Clear all
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowFilterPanel(false)}
+                    className="text-[var(--text-muted)] hover:text-[var(--text-main)] text-xs cursor-pointer"
+                    aria-label="Close filters"
+                  >
+                    <i className="fa-solid fa-xmark"></i>
+                  </button>
+                </div>
+              </div>
+
+              {/* Filter Tabs (Categories first by default) */}
+              <div className="px-2.5 pt-2 pb-1.5 border-b border-[var(--border)] flex flex-wrap gap-1">
+                {[
+                  { id: 'categories', label: 'Categories', count: selectedCategories.length, color: TAXONOMY_COLORS.category },
+                  { id: 'projects', label: 'Projects', count: selectedProjects.length, color: TAXONOMY_COLORS.project },
+                  { id: 'tags', label: 'Tags', count: selectedTags.length, color: TAXONOMY_COLORS.tag },
+                  { id: 'types', label: 'Types', count: selectedTypes.length, color: '#f59e0b' },
+                  ...(aiLinks.length > 0 ? [{ id: 'ai', label: 'AI', count: (aiMinStrength > 1 ? 1 : 0) + (aiRelationFilter ? 1 : 0), color: '#c084fc' }] : [])
+                ].map(tab => {
+                  const active = filterTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => { setFilterTab(tab.id); setFilterTermQuery(''); }}
+                      className={`px-2 py-1 rounded-md text-[10px] font-medium flex items-center gap-1 border transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[var(--bg-active)] text-[var(--text-main)] border-[var(--border)]'
+                          : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-main)]'
+                      }`}
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: tab.color }}></span>
+                      <span>{tab.label}</span>
+                      {tab.count > 0 && (
+                        <span className="text-[9px] font-mono px-1 rounded bg-[var(--accent)]/20 text-[var(--accent)]">{tab.count}</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Quick Options Bar */}
+              <div className="px-3 py-2 border-b border-[var(--border)] flex items-center justify-between gap-2 text-[10px]">
+                <label className="flex items-center gap-1.5 text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={hideIsolated}
+                    onChange={(e) => setHideIsolated(e.target.checked)}
+                    className="accent-[var(--accent)]"
+                  />
+                  <span>Hide unconnected nodes</span>
+                </label>
+                {filterTab !== 'types' && filterTab !== 'ai' && (
+                  <span className="text-[9px] font-mono text-[var(--text-muted)]">
+                    {filterFacets[filterTab]?.length || 0} total
+                  </span>
+                )}
+              </div>
+
+              {/* Filter Search Input (for Categories / Projects / Tags) */}
+              {(filterTab === 'categories' || filterTab === 'projects' || filterTab === 'tags') && (
+                <div className="px-3 pt-2">
+                  <div className="flex items-center gap-1.5 px-2 py-1 rounded-md bg-[var(--bg-main)]/60 border border-[var(--border)]">
+                    <i className="fa-solid fa-magnifying-glass text-[10px] text-[var(--text-muted)]"></i>
+                    <input
+                      type="text"
+                      value={filterTermQuery}
+                      onChange={(e) => setFilterTermQuery(e.target.value)}
+                      placeholder={`Filter ${filterTab}...`}
+                      className="bg-transparent border-none outline-none text-[11px] flex-1 text-[var(--text-main)] placeholder:text-[var(--text-muted)]"
+                    />
+                    {filterTermQuery && (
+                      <button type="button" onClick={() => setFilterTermQuery('')} className="text-[10px] text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer">
+                        <i className="fa-solid fa-xmark"></i>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Filter Facet Body */}
+              <div className="flex-1 overflow-y-auto p-3 space-y-1.5">
+                {(filterTab === 'categories' || filterTab === 'projects' || filterTab === 'tags') && (() => {
+                  const list = (filterFacets[filterTab] || []).filter(item =>
+                    !filterTermQuery.trim() || item.label.toLowerCase().includes(filterTermQuery.trim().toLowerCase())
+                  );
+                  const selectedArr = filterTab === 'categories' ? selectedCategories : filterTab === 'projects' ? selectedProjects : selectedTags;
+                  const setter = filterTab === 'categories' ? setSelectedCategories : filterTab === 'projects' ? setSelectedProjects : setSelectedTags;
+                  const accentColor = filterTab === 'categories' ? TAXONOMY_COLORS.category : filterTab === 'projects' ? TAXONOMY_COLORS.project : TAXONOMY_COLORS.tag;
+
+                  if (list.length === 0) {
+                    return <div className="text-[11px] text-[var(--text-muted)] py-3 text-center">No matching {filterTab} found.</div>;
+                  }
+                  return list.map(item => {
+                    const active = selectedArr.includes(item.key);
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() => {
+                          toggleFilterValue(setter, item.key);
+                          if (!layers[filterTab]) setLayers(prev => ({ ...prev, [filterTab]: true }));
+                        }}
+                        className={`w-full text-left px-2.5 py-1.5 rounded-lg border text-xs flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[var(--bg-active)] text-[var(--text-main)]'
+                            : 'bg-[var(--bg-main)]/35 border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text-main)] hover:border-[var(--text-muted)]/40'
+                        }`}
+                        style={{ borderColor: active ? accentColor : undefined }}
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <i className={`fa-solid ${active ? 'fa-square-check' : 'fa-regular fa-square'} text-[11px]`} style={{ color: active ? accentColor : undefined }}></i>
+                          <span className="truncate">{filterTab === 'tags' ? `#${item.label}` : item.label}</span>
+                        </span>
+                        <span className="text-[10px] font-mono opacity-75 shrink-0">{item.count}</span>
+                      </button>
+                    );
+                  });
+                })()}
+
+                {filterTab === 'types' && (
+                  <div className="space-y-1.5">
+                    {ENTRY_TYPES.filter(t => includeSeedsAndChats || (t.id !== 'seed' && t.id !== 'aiChat')).map(t => {
+                      const active = selectedTypes.includes(t.id);
+                      const count = filterFacets.types.get(t.id) || 0;
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => toggleFilterValue(setSelectedTypes, t.id)}
+                          className={`w-full text-left px-2.5 py-1.5 rounded-lg border text-xs flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[var(--bg-active)] text-[var(--text-main)]'
+                              : 'bg-[var(--bg-main)]/35 border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text-main)]'
+                          }`}
+                          style={{ borderColor: active ? t.color : undefined }}
+                        >
+                          <span className="flex items-center gap-2">
+                            <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: t.color }}></span>
+                            <span>{t.label}</span>
+                          </span>
+                          <span className="text-[10px] font-mono opacity-75">{count}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {filterTab === 'ai' && (
+                  <div className="space-y-3">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
+                        <span>Min Strength</span>
+                        <span className="text-[#c084fc]">{aiMinStrength}/5</span>
+                      </div>
+                      <input
+                        type="range"
+                        min="1"
+                        max="5"
+                        value={aiMinStrength}
+                        onChange={(e) => setAiMinStrength(Number(e.target.value))}
+                        className="w-full accent-[#c084fc] cursor-pointer"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <div className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">Relationship Type</div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {Object.entries(AI_RELATION_STYLES).filter(([k]) => k !== 'related').map(([key, style]) => {
+                          const active = aiRelationFilter === key;
+                          return (
+                            <button
+                              key={key}
+                              type="button"
+                              onClick={() => setAiRelationFilter(prev => prev === key ? null : key)}
+                              className={`px-2 py-1 rounded-md border text-[10px] flex items-center gap-1.5 cursor-pointer ${
+                                active ? 'bg-[var(--bg-active)] text-[var(--text-main)]' : 'border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text-main)]'
+                              }`}
+                              style={{ borderColor: active ? style.color : undefined }}
+                            >
+                              <span className="w-2 h-2 rounded-full" style={{ backgroundColor: style.color }}></span>
+                              <span>{style.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* AI CLUSTERS DRAWER (Top-Center / Under Bar) */}
+          {showClustersPanel && aiClusters.length > 0 && (
+            <div className="absolute top-14 left-3 z-20 w-80 max-h-[52vh] overflow-y-auto viz3d-glass rounded-xl p-3 space-y-2">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                  <i className="fa-solid fa-sparkles text-[#c084fc]"></i>
+                  <span>AI Thematic Clusters</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  {activeClusterIdx !== null && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveClusterIdx(null)}
+                      className="text-[10px] text-[var(--accent)] hover:underline cursor-pointer"
+                    >
+                      Clear focus
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowClustersPanel(false)}
+                    className="text-[var(--text-muted)] hover:text-[var(--text-main)] text-xs cursor-pointer"
+                  >
+                    <i className="fa-solid fa-xmark"></i>
+                  </button>
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                {aiClusters.map((cluster, idx) => {
+                  const isActive = activeClusterIdx === idx;
+                  return (
+                    <button
+                      key={`${cluster.name}-${idx}`}
+                      type="button"
+                      onClick={() => {
+                        if (isActive) {
+                          setActiveClusterIdx(null);
+                        } else {
+                          setSelectedNode(null);
+                          setSelectedLink(null);
+                          setActiveClusterIdx(idx);
+                          flyToCluster(cluster);
+                        }
+                      }}
+                      className={`w-full text-left p-2.5 rounded-lg border transition-colors cursor-pointer ${
+                        isActive
+                          ? 'bg-[#c084fc]/15 border-[#c084fc]/60'
+                          : 'bg-[var(--bg-main)]/40 border-[var(--border)] hover:border-[#c084fc]/40'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <span className="text-xs font-semibold text-[var(--text-main)]">{cluster.name}</span>
+                        <span className="text-[10px] font-mono text-[var(--text-muted)] shrink-0">{cluster.entryIds.length} notes</span>
+                      </div>
+                      <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">{cluster.summary}</p>
+                    </button>
+                  );
+                })}
+              </div>
+              {aiMeta.modelUsed && (
+                <div className="pt-1.5 border-t border-[var(--border)] flex items-center justify-between text-[10px] text-[var(--text-muted)] font-mono">
+                  <span className="truncate">Model: {aiMeta.modelUsed}</span>
+                  <button type="button" onClick={clearAiCache} className="text-[var(--danger)] hover:underline cursor-pointer shrink-0 ml-2">
+                    Clear AI
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* HOVER TOOLTIP CARD (Bottom-Center) */}
+          {hoveredInfo && !selectedNode && !selectedLink && (
+            <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 pointer-events-none max-w-md w-[90vw] sm:w-auto">
+              <div className="viz3d-glass px-3.5 py-2.5 rounded-xl space-y-1">
+                {hoveredInfo.kind === 'node' ? (
+                  <>
+                    <div className="flex items-center gap-2">
+                      <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: hoveredInfo.item.color }}></span>
+                      <span className="text-xs font-semibold truncate">{hoveredInfo.item.title}</span>
+                      {hoveredInfo.item.numericId && (
+                        <span className="text-[10px] font-mono text-[var(--text-muted)] shrink-0">#{hoveredInfo.item.numericId}</span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-[var(--text-muted)] line-clamp-2 leading-relaxed">
+                      {hoveredInfo.item.summary}
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <div className="flex items-center gap-2">
+                      <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: hoveredInfo.item.color }}></span>
+                      <span className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
+                        {hoveredInfo.item.relationLabel || hoveredInfo.item.kind}
+                      </span>
+                      {hoveredInfo.item.kind === 'ai' && (
+                        <span className="text-[10px] font-mono text-[#c084fc]">Strength {hoveredInfo.item.strength}/5</span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-[var(--text-main)] leading-relaxed">
+                      {hoveredInfo.item.reason || hoveredInfo.item.label}
+                    </p>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* BOTTOM-LEFT: LAYER & TAXONOMY CONTROLS DOCK */}
+          <div className="absolute bottom-3 left-3 z-20 max-w-[300px]">
+            {!controlsOpen ? (
+              <button
+                type="button"
+                onClick={() => setControlsOpen(true)}
+                className="viz3d-glass px-3 py-1.5 rounded-lg text-xs flex items-center gap-2 text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
+              >
+                <i className="fa-solid fa-sliders"></i>
+                <span>Controls</span>
+              </button>
+            ) : (
+              <div className="viz3d-glass rounded-xl p-3 space-y-2.5 text-[11px]">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)] font-semibold">
+                    Layers &amp; Taxonomies
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setControlsOpen(false)}
+                    className="text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
+                    title="Collapse controls"
+                  >
+                    <i className="fa-solid fa-chevron-down text-[10px]"></i>
+                  </button>
+                </div>
+
+                {/* Layer Pills (Categories first as default) */}
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { key: 'categories', label: 'Categories', color: TAXONOMY_COLORS.category, count: layerCounts.categories },
+                    { key: 'ai', label: 'AI Links', color: '#c084fc', count: layerCounts.ai },
+                    { key: 'projects', label: 'Projects', color: TAXONOMY_COLORS.project, count: layerCounts.projects },
+                    { key: 'tags', label: 'Tags', color: TAXONOMY_COLORS.tag, count: layerCounts.tags },
+                    { key: 'refs', label: 'Refs', color: '#fbbf24', count: layerCounts.refs }
+                  ].map(item => {
+                    const on = layers[item.key];
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() => setLayers(prev => ({ ...prev, [item.key]: !prev[item.key] }))}
+                        className={`px-2 py-1 rounded-md border text-[10px] font-medium flex items-center gap-1.5 transition-all cursor-pointer ${
+                          on
+                            ? 'bg-[var(--bg-active)] text-[var(--text-main)] border-[var(--border)]'
+                            : 'bg-transparent text-[var(--text-muted)] border-[var(--border)]/60 opacity-60 hover:opacity-90'
+                        }`}
+                      >
+                        <span className="w-2 h-2 rounded-full" style={{ backgroundColor: item.color, opacity: on ? 1 : 0.35 }}></span>
+                        <span>{item.label}</span>
+                        <span className="font-mono text-[9px] opacity-75">{item.count}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Taxonomy Mode + Labels Mode */}
+                <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-[var(--border)]">
+                  <button
+                    type="button"
+                    onClick={() => setTaxonomyMode(m => m === 'hubs' ? 'direct' : 'hubs')}
+                    className="px-2 py-1 rounded-md bg-[var(--bg-main)]/50 border border-[var(--border)] text-[10px] text-[var(--text-muted)] hover:text-[var(--text-main)] flex items-center justify-between cursor-pointer"
+                    title="Switch between taxonomy hub anchor nodes and direct shared-taxonomy edges"
+                  >
+                    <span>Tax:</span>
+                    <span className="font-mono text-[var(--text-main)]">{taxonomyMode === 'hubs' ? 'Hubs' : 'Direct'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLabelMode(m => m === 'smart' ? 'hover' : 'smart')}
+                    className="px-2 py-1 rounded-md bg-[var(--bg-main)]/50 border border-[var(--border)] text-[10px] text-[var(--text-muted)] hover:text-[var(--text-main)] flex items-center justify-between cursor-pointer"
+                    title="Toggle floating smart labels in 3D space"
+                  >
+                    <span>Labels:</span>
+                    <span className="font-mono text-[var(--text-main)]">{labelMode === 'smart' ? 'Smart' : 'Hover'}</span>
+                  </button>
+                </div>
+
+                {/* Entry Types Legend (Click to spotlight) */}
+                <div className="pt-1 border-t border-[var(--border)] space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[9px] font-mono uppercase tracking-wider text-[var(--text-muted)]">Entry Types</span>
+                    <label className="flex items-center gap-1 text-[9px] text-[var(--text-muted)] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={includeSeedsAndChats}
+                        onChange={(e) => setIncludeSeedsAndChats(e.target.checked)}
+                        className="accent-[var(--accent)]"
+                      />
+                      <span>Seeds &amp; Chats</span>
+                    </label>
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {ENTRY_TYPES.filter(t => includeSeedsAndChats || (t.id !== 'seed' && t.id !== 'aiChat')).map(t => {
+                      const active = selectedTypes.includes(t.id);
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => toggleFilterValue(setSelectedTypes, t.id)}
+                          className={`px-1.5 py-0.5 rounded text-[9px] flex items-center gap-1 border transition-colors cursor-pointer ${
+                            active
+                              ? 'border-[var(--accent)] bg-[var(--bg-active)] text-[var(--text-main)]'
+                              : 'border-transparent hover:border-[var(--border)] text-[var(--text-muted)]'
+                          }`}
+                          title={`Filter by ${t.label}`}
+                        >
+                          <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: t.color }}></span>
+                          <span>{t.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="text-[9px] text-[var(--text-muted)] pt-0.5 flex items-center justify-between opacity-75">
+                  <span>Drag: orbit &middot; Scroll: zoom &middot; Right-drag: pan</span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* RIGHT INSPECTOR PANEL (Node Summary OR Edge Reason OR Active Cluster) */}
+          {(selectedNode || selectedLink || activeCluster) && (
+            <div className="absolute top-14 right-3 bottom-3 z-20 w-[340px] max-w-[calc(100vw-24px)] viz3d-glass rounded-xl flex flex-col overflow-hidden">
+              {/* NODE INSPECTOR */}
+              {selectedNode && (
+                <>
+                  <div className="p-3.5 border-b border-[var(--border)] flex items-start justify-between gap-2">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: selectedNode.color }}></span>
+                        <span className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
+                          {selectedNode.kind === 'entry'
+                            ? (ENTRY_TYPES.find(t => t.id === selectedNode.entryType)?.label || selectedNode.entryType)
+                            : `${selectedNode.taxonomyType} Hub`}
+                        </span>
+                        {selectedNode.numericId && (
+                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-main)] text-[var(--text-muted)]">
+                            Ref #{selectedNode.numericId}
+                          </span>
+                        )}
+                      </div>
+                      <h3 className="text-sm font-bold leading-snug break-words">{selectedNode.title}</h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedNode(null)}
+                      className="text-[var(--text-muted)] hover:text-[var(--text-main)] p-1 cursor-pointer shrink-0"
+                      aria-label="Close inspector"
+                    >
+                      <i className="fa-solid fa-xmark"></i>
+                    </button>
+                  </div>
+
+                  <div className="flex-1 overflow-y-auto p-3.5 space-y-4">
+                    {/* Summary */}
+                    <div className="space-y-1.5">
+                      <div className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">Summary</div>
+                      <p className="text-xs leading-relaxed text-[var(--text-main)]">{selectedNode.summary}</p>
+                    </div>
+
+                    {/* Key Takeaways (for entries) */}
+                    {selectedNode.kind === 'entry' && Array.isArray(selectedNode.entry?.keyTakeaways) && selectedNode.entry.keyTakeaways.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">Key Takeaways</div>
+                        <ul className="space-y-1 text-[11px] text-[var(--text-muted)] list-disc pl-4">
+                          {selectedNode.entry.keyTakeaways.slice(0, 4).map((tk, i) => (
+                            <li key={i} className="leading-relaxed">{tk}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {/* AI Neighborhood Synthesis */}
+                    <div className="p-2.5 rounded-lg bg-[#c084fc]/10 border border-[#c084fc]/30 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-mono uppercase tracking-wider text-[#c084fc] font-semibold flex items-center gap-1.5">
+                          <i className="fa-solid fa-sparkles"></i> Neighborhood Synthesis
+                        </span>
+                        <button
+                          type="button"
+                          onClick={summarizeNeighborhood}
+                          disabled={isSummarizingNeighborhood}
+                          className="text-[10px] px-2 py-0.5 rounded bg-[#c084fc]/20 hover:bg-[#c084fc]/30 text-[var(--text-main)] cursor-pointer disabled:opacity-50"
+                        >
+                          {isSummarizingNeighborhood
+                            ? 'Synthesizing...'
+                            : neighborhoodSummaries[selectedNode.id] ? 'Refresh' : 'Generate'}
+                        </button>
+                      </div>
+                      {neighborhoodSummaries[selectedNode.id] ? (
+                        <p className="text-[11px] leading-relaxed text-[var(--text-main)]">
+                          {neighborhoodSummaries[selectedNode.id]}
+                        </p>
+                      ) : (
+                        <p className="text-[11px] text-[var(--text-muted)]">
+                          Synthesize how this node relates to its {selectedNodeConnections.ai.length + selectedNodeConnections.refs.length + selectedNodeConnections.taxonomy.length} connections.
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Taxonomies */}
+                    {selectedNode.kind === 'entry' && selectedNode.entry && (
+                      (selectedNode.entry.projects?.length > 0 || selectedNode.entry.categories?.length > 0 || selectedNode.entry.tags?.length > 0) && (
+                        <div className="space-y-1.5">
+                          <div className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">Taxonomies</div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {(selectedNode.entry.projects || []).map(p => (
+                              <button
+                                key={`p-${p}`}
+                                type="button"
+                                onClick={() => focusNodeById(`tax:project:${p.toLowerCase()}`)}
+                                className="px-2 py-0.5 rounded text-[10px] border cursor-pointer hover:opacity-90"
+                                style={{ borderColor: hexToRgba(TAXONOMY_COLORS.project, 0.5), color: TAXONOMY_COLORS.project }}
+                              >
+                                {p}
+                              </button>
+                            ))}
+                            {(selectedNode.entry.categories || []).filter(c => !isEntryTypeTaxonomy(c)).map(c => (
+                              <button
+                                key={`c-${c}`}
+                                type="button"
+                                onClick={() => focusNodeById(`tax:category:${c.toLowerCase()}`)}
+                                className="px-2 py-0.5 rounded text-[10px] border cursor-pointer hover:opacity-90"
+                                style={{ borderColor: hexToRgba(TAXONOMY_COLORS.category, 0.5), color: TAXONOMY_COLORS.category }}
+                              >
+                                {c}
+                              </button>
+                            ))}
+                            {(selectedNode.entry.tags || []).filter(t => !isEntryTypeTaxonomy(t)).map(t => (
+                              <button
+                                key={`t-${t}`}
+                                type="button"
+                                onClick={() => focusNodeById(`tax:tag:${t.toLowerCase()}`)}
+                                className="px-2 py-0.5 rounded text-[10px] border cursor-pointer hover:opacity-90"
+                                style={{ borderColor: hexToRgba(TAXONOMY_COLORS.tag, 0.5), color: TAXONOMY_COLORS.tag }}
+                              >
+                                #{t}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )
+                    )}
+
+                    {/* AI-Reasoned Connections */}
+                    {selectedNodeConnections.ai.length > 0 && (
+                      <div className="space-y-2">
+                        <div className="text-[10px] font-mono uppercase tracking-wider text-[#c084fc]">
+                          AI-Reasoned Links ({selectedNodeConnections.ai.length})
+                        </div>
+                        <div className="space-y-1.5">
+                          {selectedNodeConnections.ai.map(({ link, other }) => (
+                            <button
+                              key={link.key}
+                              type="button"
+                              onClick={() => focusNodeById(other.id)}
+                              className="w-full text-left p-2.5 rounded-lg bg-[var(--bg-main)]/50 border border-[var(--border)] hover:border-[#c084fc]/60 transition-colors cursor-pointer space-y-1"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-xs font-semibold truncate">{other.title}</span>
+                                <span
+                                  className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded shrink-0"
+                                  style={{ backgroundColor: hexToRgba(link.color, 0.18), color: link.color }}
+                                >
+                                  {link.relationLabel} &middot; {link.strength}/5
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">{link.reason}</p>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Explicit [Ref:] Connections */}
+                    {selectedNodeConnections.refs.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[10px] font-mono uppercase tracking-wider text-[#fbbf24]">
+                          Explicit References ({selectedNodeConnections.refs.length})
+                        </div>
+                        <div className="space-y-1">
+                          {selectedNodeConnections.refs.map(({ link, other, direction }) => (
+                            <button
+                              key={link.key}
+                              type="button"
+                              onClick={() => focusNodeById(other.id)}
+                              className="w-full text-left px-2.5 py-2 rounded-lg bg-[var(--bg-main)]/40 border border-[var(--border)] hover:border-[#fbbf24]/60 flex items-center justify-between gap-2 cursor-pointer"
+                            >
+                              <span className="text-xs truncate">{other.title}</span>
+                              <span className="text-[9px] font-mono text-[var(--text-muted)] shrink-0">
+                                {direction === 'out' ? 'cites →' : '← cited by'}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Taxonomy Connections */}
+                    {selectedNodeConnections.taxonomy.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
+                          {selectedNode.kind === 'taxonomy' ? `Entries in Hub (${selectedNodeConnections.taxonomy.length})` : `Taxonomy Connections (${selectedNodeConnections.taxonomy.length})`}
+                        </div>
+                        <div className="space-y-1">
+                          {selectedNodeConnections.taxonomy.slice(0, 20).map(({ link, other }) => (
+                            <button
+                              key={link.key}
+                              type="button"
+                              onClick={() => focusNodeById(other.id)}
+                              className="w-full text-left px-2.5 py-1.5 rounded-lg bg-[var(--bg-main)]/35 border border-[var(--border)] hover:border-[var(--accent)]/50 flex items-center gap-2 cursor-pointer"
+                            >
+                              <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: other.color }}></span>
+                              <span className="text-xs truncate flex-1">{other.title}</span>
+                              {link.label && other.kind === 'entry' && (
+                                <span className="text-[9px] text-[var(--text-muted)] truncate max-w-[100px]">{link.label}</span>
+                              )}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Footer Actions */}
+                  {selectedNode.kind === 'entry' && (
+                    <div className="p-3 border-t border-[var(--border)] flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onSelectEntry(selectedNode.id)}
+                        className="btn-primary text-xs flex-1 flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <i className="fa-solid fa-arrow-up-right-from-square text-[10px]"></i>
+                        <span>Open Note in Ali Brain</span>
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {/* EDGE INSPECTOR */}
+              {!selectedNode && selectedLink && selectedLinkEndpoints && (
+                <>
+                  <div className="p-3.5 border-b border-[var(--border)] flex items-start justify-between gap-2">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: selectedLink.color }}></span>
+                        <span className="text-[10px] font-mono uppercase tracking-wider" style={{ color: selectedLink.color }}>
+                          {selectedLink.relationLabel || selectedLink.kind} Connection
+                        </span>
+                        {selectedLink.kind === 'ai' && (
+                          <span className="text-[10px] font-mono text-[var(--text-muted)]">Strength {selectedLink.strength}/5</span>
+                        )}
+                      </div>
+                      <h3 className="text-sm font-bold">Connection Reasoning</h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedLink(null)}
+                      className="text-[var(--text-muted)] hover:text-[var(--text-main)] p-1 cursor-pointer"
+                    >
+                      <i className="fa-solid fa-xmark"></i>
+                    </button>
+                  </div>
+
+                  <div className="flex-1 overflow-y-auto p-3.5 space-y-4">
+                    <div className="p-3 rounded-lg border space-y-1" style={{ borderColor: hexToRgba(selectedLink.color, 0.4), backgroundColor: hexToRgba(selectedLink.color, 0.08) }}>
+                      <div className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">Why Connected</div>
+                      <p className="text-xs leading-relaxed text-[var(--text-main)]">{selectedLink.reason || selectedLink.label}</p>
+                    </div>
+
+                    {[selectedLinkEndpoints.sourceNode, selectedLinkEndpoints.targetNode].filter(Boolean).map((ep, i) => (
+                      <div key={ep.id} className="p-3 rounded-lg bg-[var(--bg-main)]/50 border border-[var(--border)] space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: ep.color }}></span>
+                            <span className="text-xs font-semibold truncate">{ep.title}</span>
+                          </div>
+                          <span className="text-[9px] font-mono text-[var(--text-muted)]">{i === 0 ? 'Source' : 'Target'}</span>
+                        </div>
+                        <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">{ep.summary}</p>
+                        <div className="flex items-center gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => focusNodeById(ep.id)}
+                            className="text-[10px] px-2 py-1 rounded bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] text-[var(--text-main)] cursor-pointer"
+                          >
+                            Focus in 3D
+                          </button>
+                          {ep.kind === 'entry' && (
+                            <button
+                              type="button"
+                              onClick={() => onSelectEntry(ep.id)}
+                              className="text-[10px] px-2 py-1 rounded border border-[var(--border)] hover:border-[var(--accent)] text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer"
+                            >
+                              Open Note
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+
+              {/* ACTIVE CLUSTER INSPECTOR */}
+              {!selectedNode && !selectedLink && activeCluster && (
+                <>
+                  <div className="p-3.5 border-b border-[var(--border)] flex items-start justify-between gap-2">
+                    <div className="space-y-1">
+                      <span className="text-[10px] font-mono uppercase tracking-wider text-[#c084fc]">AI Thematic Cluster</span>
+                      <h3 className="text-sm font-bold">{activeCluster.name}</h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveClusterIdx(null)}
+                      className="text-[var(--text-muted)] hover:text-[var(--text-main)] p-1 cursor-pointer"
+                    >
+                      <i className="fa-solid fa-xmark"></i>
+                    </button>
+                  </div>
+                  <div className="flex-1 overflow-y-auto p-3.5 space-y-4">
+                    <div className="p-3 rounded-lg bg-[#c084fc]/10 border border-[#c084fc]/35 space-y-1">
+                      <div className="text-[10px] font-mono uppercase tracking-wider text-[#c084fc]">Cluster Summary</div>
+                      <p className="text-xs leading-relaxed text-[var(--text-main)]">{activeCluster.summary}</p>
+                    </div>
+                    <div className="space-y-1.5">
+                      <div className="text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
+                        Entries in Cluster ({activeCluster.entryIds.length})
+                      </div>
+                      <div className="space-y-1.5">
+                        {activeCluster.entryIds.map(eid => {
+                          const e = entryMap.get(eid);
+                          if (!e) return null;
+                          const color = (ENTRY_TYPE_ACCENTS[getEntryType(e)] || ENTRY_TYPE_ACCENTS.note)[0];
+                          return (
+                            <button
+                              key={eid}
+                              type="button"
+                              onClick={() => focusNodeById(eid)}
+                              className="w-full text-left p-2.5 rounded-lg bg-[var(--bg-main)]/50 border border-[var(--border)] hover:border-[#c084fc]/60 cursor-pointer space-y-1"
+                            >
+                              <div className="flex items-center gap-2">
+                                <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: color }}></span>
+                                <span className="text-xs font-semibold truncate">{e.title || 'Untitled'}</span>
+                              </div>
+                              <p className="text-[11px] text-[var(--text-muted)] line-clamp-2">{getEntryPreviewSummary(e)}</p>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      );
+    };
+
     function KnowledgeApp() {
       const [appState, setAppState] = useState('init'); 
       const [savedHandle, setSavedHandle] = useState(null);
@@ -1604,6 +3793,10 @@ CONVERSATIONAL & CONCISE WRITING RULES:
             e.preventDefault();
             setIsAssistantOpen(prev => !prev);
           }
+          if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'g') {
+            e.preventDefault();
+            setIsVisualizerOpen(prev => !prev);
+          }
           if ((e.altKey && e.key === 'ArrowLeft') || ((e.metaKey || e.ctrlKey) && e.key === '[')) {
             if (isInput) return;
             e.preventDefault();
@@ -1637,6 +3830,7 @@ CONVERSATIONAL & CONCISE WRITING RULES:
       const [theme, setTheme] = useState('default');
       
       const [showKeyModal, setShowKeyModal] = useState(false);
+      const [isVisualizerOpen, setIsVisualizerOpen] = useState(false);
       const [tempKeys, setTempKeys] = useState([]);
       const [tempModel, setTempModel] = useState(DEFAULT_MODEL);
       const [tempTaskModels, setTempTaskModels] = useState({
@@ -7839,6 +10033,18 @@ ${finalExpandedBlocks.join('\n\n')}`
             </button>
           </div>
 
+          {/* 3c. Experimental 3D Connection Visualizer Toggle (Docked at Top Right next to AI Assistant) */}
+          <button
+            type="button"
+            onClick={() => setIsVisualizerOpen(true)}
+            className={`view-toggle-btn ${isVisualizerOpen ? 'is-active' : ''}`}
+            style={{ right: !(activeSingleEntry && isAiChatEntry(activeSingleEntry)) ? '48px' : '14px' }}
+            title="3D Connection Visualizer — Experimental (Cmd+Shift+G)"
+            aria-label="Open 3D Connection Visualizer"
+          >
+            <i className="fa-solid fa-circle-nodes"></i>
+          </button>
+
           {/* 4. Assistant View Toggle (Docked at Top Right with Magic Wand - hidden in Whole Brain mode) */}
           {!(activeSingleEntry && isAiChatEntry(activeSingleEntry)) && (
             <button 
@@ -9765,6 +11971,27 @@ ${finalExpandedBlocks.join('\n\n')}`
               </div>
             );
           })()}
+
+          {/* Experimental Fullscreen 3D Connection Visualizer */}
+          {isVisualizerOpen && (
+            <ConnectionVisualizer3D
+              entries={entries}
+              filteredEntries={filteredEntries}
+              activeEntryId={activeSingleEntry?.id || null}
+              theme={theme}
+              aiProvider={aiProvider}
+              apiKeys={apiKeys}
+              localEndpoint={localEndpoint}
+              localModel={localModel}
+              model={taskModels.assistant || model || DEFAULT_MODEL}
+              handleAiCall={handleAiCall}
+              onSelectEntry={(entryId) => {
+                setIsVisualizerOpen(false);
+                selectEntryWithHistory([entryId]);
+              }}
+              onClose={() => setIsVisualizerOpen(false)}
+            />
+          )}
 
         </div>
       );

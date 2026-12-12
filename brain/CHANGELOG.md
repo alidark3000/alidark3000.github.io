@@ -1,11 +1,15 @@
 # Ali Brain • Release Notes & Changelog
 
 > **Local-First Autonomous Personal Knowledge Base**  
-> Current Version: **v2.8.138** • [Online App](index.html) • [System Manual](readme.html) • [HTML Changelog](changelog.html)
+> Current Version: **v2.8.140** • [Online App](index.html) • [System Manual](readme.html) • [HTML Changelog](changelog.html)
 
 ---
 
-## v2.8.138 (2026-12-01) — *Latest*
+## v2.8.140 (2026-12-07) — *Latest*
+
+- **3D Connection Visualizer — Category Default & In-Graph Filters:** Updated the experimental 3D Space view to default to the **Categories** layer (with Projects, Tags, and Refs off until toggled) and added an interactive **Filters** drawer (defaulting to the **Categories** tab, alongside **Projects**, **Tags**, **Entry Types**, and **AI** strength/relation filters), a search **Filter** isolate toggle, and a **Hide unconnected nodes** option.
+
+- **Experimental Fullscreen 3D Connection Visualizer:** Added a dedicated fullscreen 3D knowledge-graph overlay (`3d-force-graph`) that takes over the entire viewport, launched from the top-right circle-nodes button or `Cmd/Ctrl+Shift+G` (`Esc` to exit). Visualizes entries colored by entry type with toggleable layers for explicit `[Ref: N]` citations, taxonomy relationships (**Projects**, **Categories**, **Tags** in either **Hub Nodes** or **Direct Shared Links** mode), and **LLM-Reasoned Semantic Links** powered by your configured Gemini or Local AI provider. Discovering AI links identifies typed conceptual relationships (`tension`, `builds-on`, `evidence`, `bridge`, `cause-effect`, `synthesis`) with strength ratings, concise explanations, and thematic **Cluster Summaries** cached in IndexedDB. Clicking any node flies the camera to spotlight its 1-hop neighborhood with a floating Summary & Connections inspector, on-demand AI **Neighborhood Synthesis**, and one-click jump back into Ali Brain; clicking any edge opens a Connection Reasoning inspector comparing both endpoints' summaries.
 
 - **Deep Linking & URL Shortcuts:** Added full URL deep-linking support via query parameters (`?action=new-note&focus=1`, `?entry=42&focus=1`, `?action=new-chat`, `?action=new-seed`, `?action=new-prompt`, `?action=settings`) and hash routes (`#new-focus`, `#/new-note?focus=1`, `#/entry/42`). Supports pre-filling `title`, `content`, and chat prompts (`q`/`prompt`), applying workspace filters (`project`, `category`, `tag`, `type`, `search`), toggling panels (`assistant`, `scope`, `sidebar`, `list`), queueing deep links across the landing screen until a workspace file is opened or resumed, live `hashchange` triggers while the workspace is open, one-click copyable shortcuts in **Settings → Deep Links & URL Shortcuts**, **Copy Deep Link** in the right-click entry card context menu, and PWA app-icon shortcuts in `manifest.webmanifest`.
 

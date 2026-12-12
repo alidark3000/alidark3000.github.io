@@ -80,7 +80,7 @@
         </div>
         <h1 class="text-2xl font-bold tracking-tight">Ali Brain &bull; Changelog</h1>
       </div>
-      <p class="text-xs text-[var(--text-muted)] mt-2">Release History &amp; Architecture Milestones &bull; Current Version <span class="font-bold text-[var(--text-main)]">v2.8.138</span></p>
+      <p class="text-xs text-[var(--text-muted)] mt-2">Release History &amp; Architecture Milestones &bull; Current Version <span class="font-bold text-[var(--text-main)]">v2.8.140</span></p>
     </div>
     <div class="flex items-center gap-3">
       <a href="readme.html" class="px-3 py-1.5 rounded border border-[var(--border)] bg-[var(--bg-pane)] text-[var(--text-main)] text-xs font-semibold no-underline hover:border-[var(--accent)] transition-colors flex items-center gap-1.5">
@@ -105,20 +105,28 @@
   <!-- Timeline -->
   <main class="space-y-8 text-sm">
 
-    <!-- v2.8.138 (Current Active Series) -->
+    <!-- v2.8.140 (Current Active Series) -->
     <section class="relative pl-6 pb-2 border-l-2 border-[var(--accent)]/40">
       <div class="absolute -left-[9px] top-0.5 w-4 h-4 rounded-full border-2 bg-[var(--accent)] border-[var(--bg-main)]"></div>
       <div class="flex flex-wrap items-baseline justify-between gap-2 mb-3">
         <div class="flex items-center gap-2">
-          <h2 class="font-bold text-base text-[var(--text-main)] font-mono">v2.8.138</h2>
+          <h2 class="font-bold text-base text-[var(--text-main)] font-mono">v2.8.140</h2>
           <span class="text-[10px] uppercase font-semibold px-2 py-0.5 rounded-full bg-[var(--accent)]/15 text-[var(--accent)]">Latest</span>
         </div>
-        <span class="text-xs text-[var(--text-muted)] font-mono">2026-12-01</span>
+        <span class="text-xs text-[var(--text-muted)] font-mono">2026-12-07</span>
       </div>
       <div class="p-4 rounded bg-[var(--bg-pane)] border border-[var(--border)]">
         <ul class="space-y-2.5 text-xs text-[var(--text-muted)]">
           <li class="flex items-start gap-2">
             <i class="fa-solid fa-check text-[var(--accent)] mt-1 text-[10px]"></i>
+            <span><strong class="text-[var(--text-main)]">3D Connection Visualizer &mdash; Category Default &amp; In-Graph Filters:</strong> Updated the experimental 3D Space view to default to the <strong>Categories</strong> layer (with Projects, Tags, and Refs off until toggled) and added an interactive <strong>Filters</strong> drawer (defaulting to the <strong>Categories</strong> tab, alongside <strong>Projects</strong>, <strong>Tags</strong>, <strong>Entry Types</strong>, and <strong>AI</strong> strength/relation filters), a search <strong>Filter</strong> isolate toggle, and a <strong>Hide unconnected nodes</strong> option.</span>
+          </li>
+          <li class="flex items-start gap-2">
+            <span class="text-[var(--accent)] font-bold leading-none mt-1">&bull;</span>
+            <span><strong class="text-[var(--text-main)]">Experimental Fullscreen 3D Connection Visualizer:</strong> Added a dedicated fullscreen 3D knowledge-graph overlay (<code>3d-force-graph</code>) that takes over the entire viewport, launched from the top-right circle-nodes button or <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd> (<kbd>Esc</kbd> to exit). Visualizes entries colored by entry type with toggleable layers for explicit <code>[Ref: N]</code> citations, taxonomy relationships (<strong>Projects</strong>, <strong>Categories</strong>, <strong>Tags</strong> in either <strong>Hub Nodes</strong> or <strong>Direct Shared Links</strong> mode), and <strong>LLM-Reasoned Semantic Links</strong> powered by your configured Gemini or Local AI provider. Discovering AI links identifies typed conceptual relationships (<code>tension</code>, <code>builds-on</code>, <code>evidence</code>, <code>bridge</code>, <code>cause-effect</code>, <code>synthesis</code>) with strength ratings, concise explanations, and thematic <strong>Cluster Summaries</strong> cached in IndexedDB. Clicking any node flies the camera to spotlight its 1-hop neighborhood with a floating Summary &amp; Connections inspector, on-demand AI <strong>Neighborhood Synthesis</strong>, and one-click jump back into Ali Brain; clicking any edge opens a Connection Reasoning inspector comparing both endpoints' summaries.</span>
+          </li>
+          <li class="flex items-start gap-2">
+            <span class="text-[var(--accent)] font-bold leading-none mt-1">&bull;</span>
             <span><strong class="text-[var(--text-main)]">Deep Linking &amp; URL Shortcuts:</strong> Added full URL deep-linking support via query parameters (<code>?action=new-note&amp;focus=1</code>, <code>?entry=42&amp;focus=1</code>, <code>?action=new-chat</code>, <code>?action=new-seed</code>, <code>?action=new-prompt</code>, <code>?action=settings</code>) and hash routes (<code>#new-focus</code>, <code>#/new-note?focus=1</code>, <code>#/entry/42</code>). Supports pre-filling <code>title</code>, <code>content</code>, and chat prompts (<code>q</code>/<code>prompt</code>), applying workspace filters (<code>project</code>, <code>category</code>, <code>tag</code>, <code>type</code>, <code>search</code>), toggling panels (<code>assistant</code>, <code>scope</code>, <code>sidebar</code>, <code>list</code>), queueing deep links across the landing screen until a workspace file is opened or resumed, live <code>hashchange</code> triggers while the workspace is open, one-click copyable shortcuts in <strong>Settings &rarr; Deep Links &amp; URL Shortcuts</strong>, <strong>Copy Deep Link</strong> in the right-click entry card context menu, and PWA app-icon shortcuts in <code>manifest.webmanifest</code>.</span>
           </li>
           <li class="flex items-start gap-2">
@@ -733,7 +741,7 @@
       Ali Brain &bull; <a href="https://alidark.com" target="_blank" rel="noopener">alidark.com</a>
     </div>
     <div class="flex items-center gap-4">
-      <span>Version <strong>v2.8.138</strong></span>
+      <span>Version <strong>v2.8.140</strong></span>
       <a href="readme.html">System Manual</a>
       <a href="index.html">Back to Brain App</a>
     </div>

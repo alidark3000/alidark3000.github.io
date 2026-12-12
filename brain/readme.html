@@ -97,7 +97,7 @@
         </div>
         <h1 class="text-2xl font-bold tracking-tight">Ali Brain &bull; System Manual</h1>
       </div>
-      <p class="text-xs text-[var(--text-muted)] mt-2">Local-First Autonomous Knowledge Base &bull; Version <span class="font-bold text-[var(--text-main)]">v2.8.138</span></p>
+      <p class="text-xs text-[var(--text-muted)] mt-2">Local-First Autonomous Knowledge Base &bull; Version <span class="font-bold text-[var(--text-main)]">v2.8.140</span></p>
     </div>
     <div class="flex items-center gap-3">
       <a href="changelog.html" class="px-3 py-1.5 rounded border border-[var(--border)] bg-[var(--bg-pane)] text-[var(--text-main)] text-xs font-semibold no-underline hover:border-[var(--accent)] transition-colors flex items-center gap-1.5">
@@ -139,6 +139,7 @@
       <li>&bull; <a href="#settings">9. Settings & Workspace Management</a></li>
       <li>&bull; <a href="#shortcuts">10. Keyboard Shortcuts & Gestures</a></li>
       <li>&bull; <a href="#deeplinks">11. Deep Linking & URL Shortcuts</a></li>
+      <li>&bull; <a href="#visualizer3d">12. 3D Connection Visualizer (Experimental)</a></li>
     </ul>
   </nav>
 
@@ -479,6 +480,10 @@
                   <td class="py-2 pr-4 font-mono"><kbd>Cmd</kbd> + <kbd>J</kbd> &nbsp;/&nbsp; <kbd>Cmd</kbd> + <kbd>L</kbd> &nbsp;/&nbsp; <kbd>Ctrl</kbd> + <kbd>J</kbd></td>
                   <td class="py-2 text-[var(--text-muted)]">Toggle the contextual AI Assistant drawer for the active note (bypassed in Whole Brain chat mode).</td>
                 </tr>
+                <tr>
+                  <td class="py-2 pr-4 font-mono"><kbd>Cmd</kbd> + <kbd>Shift</kbd> + <kbd>G</kbd> &nbsp;/&nbsp; <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>G</kbd></td>
+                  <td class="py-2 text-[var(--text-muted)]">Toggle the fullscreen Experimental 3D Connection Visualizer (<kbd>Esc</kbd> clears focus or exits).</td>
+                </tr>
               </tbody>
             </table>
           </div>
@@ -620,6 +625,22 @@
       </ul>
     </section>
 
+    <!-- 12. 3D Connection Visualizer (Experimental) -->
+    <section id="visualizer3d" class="scroll-mt-6">
+      <h2 class="text-lg font-bold text-[var(--text-main)] border-b border-[var(--border)] pb-2 mb-4 flex items-center gap-2">
+        <i class="fa-solid fa-circle-nodes text-purple-400 text-sm"></i> 12. 3D Connection Visualizer (Experimental)
+      </h2>
+      <p class="mb-3 text-[var(--text-main)]">
+        Explore your knowledge base in a dedicated fullscreen 3D space that takes over the entire viewport. Launch it via the top-right <strong>circle-nodes</strong> button or <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd> (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd>), and press <kbd>Esc</kbd> or click <strong>Exit</strong> to return.
+      </p>
+      <ul class="list-disc pl-5 space-y-2 text-xs text-[var(--text-muted)]">
+        <li><strong>Taxonomy &amp; Reference Layers (Categories Default):</strong> Defaults to <strong>Categories</strong> (plus any discovered <strong>AI Links</strong>), with independent toggles for <strong>Projects</strong>, <strong>Tags</strong>, and <strong>Refs</strong> (explicit <code>[Ref: N]</code> / <code>[[kb-ref:ID]]</code> citations). Switch between <strong>Hub Nodes</strong> (luminous spatial anchors clustering related notes) and <strong>Direct Links</strong> (weighted entry-to-entry edges).</li>
+        <li><strong>In-Graph Filtering &amp; Scope:</strong> Click <strong>Filters</strong> (opens on <strong>Categories</strong> by default) to filter nodes by specific Categories, Projects, Tags, Entry Types, or AI link strength/relationship type, hide unconnected nodes, or toggle <strong>Filter</strong> mode inside the search bar. Scope the base graph to either active sidebar filters (<strong>Filtered</strong>) or your whole vault (<strong>All</strong>).</li>
+        <li><strong>LLM-Reasoned Links &amp; Thematic Clusters:</strong> Click <strong>Discover AI Links</strong> to analyze entry summaries using your configured Gemini or Local AI model. Discovers non-obvious conceptual relationships (<code>tension</code>, <code>builds-on</code>, <code>evidence</code>, <code>bridge</code>, <code>cause-effect</code>, <code>synthesis</code>) with strength ratings, concise explanations, and thematic <strong>Cluster Summaries</strong> cached in IndexedDB.</li>
+        <li><strong>Summaries Everywhere:</strong> Hover any node or edge for an instant summary/reason tooltip; click a node to smoothly fly the camera in, spotlight its 1-hop neighborhood, inspect its summary, key takeaways, taxonomies, and connections, generate an on-demand <strong>Neighborhood Synthesis</strong>, or jump straight to that note in Ali Brain. Click any edge to inspect connection reasoning alongside both linked entries' summaries.</li>
+      </ul>
+    </section>
+
   </main>
 
   <!-- Footer -->
@@ -628,7 +649,7 @@
       Ali Brain &bull; <a href="https://alidark.com" target="_blank" rel="noopener">alidark.com</a>
     </div>
     <div class="flex items-center gap-4">
-      <span>Version <strong>v2.8.138</strong></span>
+      <span>Version <strong>v2.8.140</strong></span>
       <a href="changelog.html">Changelog</a>
       <a href="index.html">Back to Brain App</a>
     </div>

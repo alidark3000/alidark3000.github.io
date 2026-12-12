@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ali player &bull; changelog</title>
+    <link rel="icon" type="image/svg+xml" href="../favicon.svg">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        :root {
+            --bg-main: #141414;
+            --bg-pane: #1b1b1b;
+            --text-main: #e3e3dc;
+            --text-muted: #95968f;
+            --accent: #ff5252;
+            --accent-hover: #ff7b7b;
+            --border: #2a2a2a;
+            --code-bg: #181818;
+        }
+        @media (prefers-color-scheme: light) {
+            :root {
+                --bg-main: #f7f7f9;
+                --bg-pane: #ffffff;
+                --text-main: #111111;
+                --text-muted: #555555;
+                --accent: #d32f2f;
+                --accent-hover: #b71c1c;
+                --border: #e5e5ea;
+                --code-bg: #f0f0f3;
+            }
+        }
+        * {
+            box-sizing: border-box;
+        }
+        body {
+            font-family: ui-monospace, 'Cascadia Code', 'Cascadia Mono', Consolas, Menlo, Monaco, monospace;
+            background-color: var(--bg-main);
+            color: var(--text-main);
+            margin: 0 auto;
+            max-width: 860px;
+            padding: 36px 24px 64px;
+            line-height: 1.65;
+        }
+        header {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            gap: 16px;
+            padding-bottom: 22px;
+            margin-bottom: 34px;
+            border-bottom: 1px solid var(--border);
+        }
+        .header-title-row {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+        .header-badge {
+            width: 34px;
+            height: 34px;
+            border-radius: 6px;
+            background: var(--accent);
+            color: #ffffff;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 0.95rem;
+        }
+        h1 {
+            margin: 0;
+            font-size: 1.35rem;
+            font-weight: 700;
+        }
+        .header-sub {
+            margin: 6px 0 0;
+            font-size: 0.78rem;
+            color: var(--text-muted);
+        }
+        .header-sub strong {
+            color: var(--text-main);
+        }
+        .header-actions {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .btn-back {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            padding: 7px 13px;
+            border-radius: 5px;
+            background: var(--accent);
+            color: #ffffff;
+            text-decoration: none;
+            font-size: 0.78rem;
+            font-weight: 600;
+            transition: background-color 0.15s;
+        }
+        .btn-back:hover {
+            background: var(--accent-hover);
+        }
+        main {
+            display: flex;
+            flex-direction: column;
+            gap: 30px;
+        }
+        .release {
+            position: relative;
+            padding-left: 24px;
+            border-left: 2px solid color-mix(in srgb, var(--accent) 40%, transparent);
+        }
+        .release-dot {
+            position: absolute;
+            left: -7px;
+            top: 4px;
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            background: var(--accent);
+            border: 2px solid var(--bg-main);
+        }
+        .release-meta {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: baseline;
+            gap: 8px;
+            margin-bottom: 10px;
+        }
+        .release-title {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .release-title h2 {
+            margin: 0;
+            font-size: 1rem;
+            font-weight: 700;
+        }
+        .tag-latest {
+            font-size: 0.65rem;
+            text-transform: uppercase;
+            font-weight: 600;
+            padding: 2px 8px;
+            border-radius: 999px;
+            background: color-mix(in srgb, var(--accent) 16%, transparent);
+            color: var(--accent);
+        }
+        .release-date {
+            font-size: 0.76rem;
+            color: var(--text-muted);
+        }
+        .release-card {
+            background: var(--bg-pane);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            padding: 16px 18px;
+        }
+        .release-card ul {
+            margin: 0;
+            padding: 0;
+            list-style: none;
+            display: flex;
+            flex-direction: column;
+            gap: 11px;
+        }
+        .release-card li {
+            position: relative;
+            padding-left: 15px;
+            font-size: 0.8rem;
+            color: var(--text-muted);
+        }
+        .release-card li::before {
+            content: "•";
+            position: absolute;
+            left: 0;
+            color: var(--accent);
+            font-weight: 700;
+        }
+        .release-card strong {
+            color: var(--text-main);
+        }
+        code {
+            background: var(--code-bg);
+            color: var(--text-main);
+            padding: 1px 5px;
+            border-radius: 4px;
+            font-size: 0.88em;
+            border: 1px solid var(--border);
+        }
+    </style>
+</head>
+<body>
+    <header>
+        <div>
+            <div class="header-title-row">
+                <div class="header-badge">
+                    <i class="fa-solid fa-clock-rotate-left"></i>
+                </div>
+                <h1>ali player &bull; changelog</h1>
+            </div>
+            <p class="header-sub">local music player release history &bull; current version <strong>v1.0.2</strong></p>
+        </div>
+        <div class="header-actions">
+            <a class="btn-back" href="index.html">
+                <i class="fa-solid fa-arrow-left"></i> open player
+            </a>
+        </div>
+    </header>
+
+    <main>
+        <section class="release">
+            <div class="release-dot"></div>
+            <div class="release-meta">
+                <div class="release-title">
+                    <h2>v1.0.2</h2>
+                    <span class="tag-latest">Latest</span>
+                </div>
+                <span class="release-date">2026-12-12</span>
+            </div>
+            <div class="release-card">
+                <ul>
+                    <li><strong>Smooth Layout-Shifting Nested Sidebar Toggles, Focus Dimming &amp; Top Alignment:</strong> Replaced instant <code>display: none/block</code> toggling on <code>.tree-children</code> with CSS Grid <code>grid-template-rows: 0fr</code> &harr; <code>1fr</code> transitions inside <code>.tree-children-inner</code>, synced with <code>.tree-expander</code> chevron rotation and <code>prefers-reduced-motion</code> support, so opening and closing nested sidebar folders smoothly shifts real sibling and parent elements in document flow. Added sibling dimming when a folder is open at any nesting level, plus synchronized top alignment (<code>alignExpandedFolderInView</code>) when a newly opened folder doesn&rsquo;t fit in the sidebar view so it aligns cleanly at the top and overflows downward.</li>
+                    <li><strong>Now Playing Bitrate &amp; Bit Depth:</strong> Extracted track bitrate (<code>kbps</code>) and bit depth (<code>16-bit</code>, <code>24-bit</code>, etc.) from FLAC, WAV, MP3 (CBR/Xing/VBRI), MP4/M4A/ALAC, Ogg Vorbis/Opus, and CAF headers with duration-based fallback, displaying them alongside format and size in <code>#np-meta</code>.</li>
+                    <li><strong>Distinct Now Playing &amp; High-Contrast Tracks Surfaces:</strong> Set <code>--bg-tracks</code> (and <code>--table-header-bg</code>) to <code>#0f0f11</code> dark / <code>#eaebf0</code> light and <code>--bg-now-playing</code> to <code>#181818</code> dark / <code>#f5f5f7</code> light across the desktop player bar, mobile mini-player, and full-screen Now Playing view, maximizing contrast for connected sidebar selection and hover states.</li>
+                    <li><strong>Connected Selected Sidebar Row:</strong> Extended <code>.tree-row.selected</code> flush to the right edge of the sidebar with <code>var(--bg-tracks)</code> fading in smoothly across the leftmost third (<code>0%</code> &rarr; <code>33.333%</code>) so the active album or folder visually connects into the track list view without shifting row labels or counts, and matched <code>.tree-row:hover</code> to the same gradient at 50% weight (<code>--bg-tracks-half</code>).</li>
+                    <li><strong>Zero-Width Inset Overlay Scrollbars:</strong> Hid native layout-taking scrollbars and added floating inset scrollbar thumbs (<code>initInsetScrollbars</code>) that stay hidden when idle and fade in only while scrolling or dragging without creating extra pane width.</li>
+                    <li><strong>Album Dividers in Directory Tracklists:</strong> Selecting a directory folder (or <strong>All Tracks</strong>) now interrupts the tracklist with each album&rsquo;s artwork, title, artist/year/track-count meta, click-to-open navigation, folder context menu, and quick play button.</li>
+                    <li><strong>Chronological Album Sorting:</strong> Album folders inside any directory are now arranged chronologically by release year (ties and undated albums sorted by name) across both the sidebar and tracklists/queue, while directory folders remain sorted alphabetically by name.</li>
+                    <li><strong>Bottom-Left Sidebar Covers Toggle:</strong> Anchored <code>#btn-toggle-sidebar-covers</code> to the bottom-left corner (<code>10px</code>) of the Library sidebar.</li>
+                    <li><strong>Now Playing Jump-to-Album Icon:</strong> Displays a compact icon button with a <code>Jump to album</code> tooltip next to the Now Playing track title whenever the playing track&rsquo;s album is not currently selected in the tracklist view, jumping to and selecting that album on click.</li>
+                    <li><strong>Default Open Queue on Wide Viewports:</strong> Automatically opens the Play Queue drawer by default when viewport width is at least <code>1800px</code>, while respecting manual open/close toggles.</li>
+                    <li><strong>Undo &amp; Redo (<code>Cmd/Ctrl+Z</code>, <code>Cmd/Ctrl+Shift+Z</code> / <code>Ctrl+Y</code>):</strong> Added a 40-step Undo/Redo stack across queue edits, folder/album artwork drops (restoring archived <code>old.*</code> covers on disk), bulk metadata edits, rescans, local metadata toggles, album/folder/track renames, and drag-and-drop moves.</li>
+                    <li><strong>Tracks Header Play, Shuffle &amp; Shuffle-Albums Controls:</strong> Replaced <code>Play All</code> with a right-aligned stacked icon group: Play on top, with Shuffle Tracks (<code>&infin;</code>) and Shuffle Albums underneath to queue albums in the current directory in a random order while preserving each album&rsquo;s track order.</li>
+                    <li><strong>Collapsible Album Grouping in Queue:</strong> Groups upcoming full albums&mdash;and the currently playing album in the top <strong>Now Playing</strong> card&mdash;into a single album row with a 20% larger cover (<code>41&times;41px</code>) and album title that smoothly expands with real layout shifting when clicked and collapses automatically when clicked out of.</li>
+                    <li><strong>Drag-and-Drop Queue Reordering:</strong> Drag individual tracks or collapsed album groups in the Play Queue to reorder upcoming playback with live insertion lines and Undo/Redo support.</li>
+                </ul>
+            </div>
+        </section>
+
+        <section class="release">
+            <div class="release-dot"></div>
+            <div class="release-meta">
+                <div class="release-title">
+                    <h2>v1.0.1</h2>
+                </div>
+                <span class="release-date">2026-12-12</span>
+            </div>
+            <div class="release-card">
+                <ul>
+                    <li><strong>Update-Only Disk Metadata Persistence (<code>baseplayer_meta.json</code>):</strong> Reinstated saving metadata to <code>baseplayer_meta.json</code> on disk (alongside IndexedDB <code>meta_cache</code> for fast loads), refactored to avoid <code>.crswap</code> thrashing and JS max-string errors: writes are serialized, fingerprinted per track (<code>computeFolderMetaHash</code>), strip transient <code>blob:</code> and large embedded <code>data:</code> base64 artwork from <code>baseplayer_meta.json</code>, stream in chunks so large libraries never hit <code>Invalid string length</code>, and flush only when metadata changes (edits, album renames, moves, end of scan/rescan, 15s quiet playback idle, or tab hide) instead of every 1&ndash;2 seconds.</li>
+                    <li><strong>Unified Album Titles &amp; In-App Leaf Album Rename:</strong> Leaf album folders now display the resolved album title directly in both the sidebar and tracks header without prepending <code>Artist &ndash; </code>. Renaming an album folder in the sidebar updates local album metadata in-app (preserving disk folder names in Finder and copying any active scanned artist/year to local), while parent structural folders continue renaming on disk.</li>
+                    <li><strong>Bulk Folder Metadata Editor &amp; Layer Switching:</strong> Added <strong>Edit Metadata</strong> to folder context menus (<code>#edit-meta-modal</code>) to edit Album, Artist, Album Artist, and Year across all contained tracks, plus <strong>Use Local Meta Data</strong> (shown when remote metadata is active) with persistent <code>edited*</code> fields so you can freely toggle between scanned remote metadata and local edits.</li>
+                    <li><strong>Strict Authoritative Metadata Validation:</strong> Added case-insensitive all-token artist matching (<code>areArtistsCompatible</code>), mandatory iTunes tracklist verification even on single candidates, Bandcamp/SoundCloud tag noise stripping, and cleanup of previously cached incompatible overrides.</li>
+                    <li><strong>Folder &amp; Album Artwork Drag-and-Drop (Files &amp; Web Browser), 50px Sidebar Covers &amp; Toggle:</strong> Increased sidebar cover thumbnails to <code>50&times;50px</code> with a header toggle button (<code>#btn-toggle-sidebar-covers</code>, persisted in <code>localStorage</code>). Drag and drop images from Finder/Desktop or straight from a web browser tab (<code>text/html</code>, <code>text/uri-list</code>, <code>data:image/*</code>, <code>Files</code>) onto any folder or album row in the sidebar to copy <code>cover.jpg</code>/<code>png</code>/<code>webp</code> onto disk&mdash;non-square photos are automatically center-cropped to a 1:1 square, any existing cover image is renamed to <code>old.&lt;ext&gt;</code>, and album/Now Playing art refreshes immediately. Also added <strong>Upload Folder Image</strong> in parent folder context menus for genre/artist folders without affecting child album covers.</li>
+                    <li><strong>Legacy URL Forwarding &amp; Changelog Link:</strong> Added a forwarding page at root <code>player.html</code> to <code>player/index.html</code>, updated site links, added a standalone <code>changelog.html</code> linked from the help modal header (plus <code>PLAYER.md</code> link in the modal body), and documented the full metadata lifecycle in <code>PLAYER.md</code>.</li>
+                </ul>
+            </div>
+        </section>
+
+        <section class="release">
+            <div class="release-dot"></div>
+            <div class="release-meta">
+                <div class="release-title">
+                    <h2>v1.0.0</h2>
+                </div>
+                <span class="release-date">2026-12-12</span>
+            </div>
+            <div class="release-card">
+                <ul>
+                    <li><strong>Dedicated <code>player/</code> Directory &amp; Documentation System:</strong> Moved the app from root <code>player.html</code> / <code>app.js</code> / <code>style.css</code> into <code>player/</code> (<code>player/index.html</code>), added <code>APP_VERSION</code> tracking in the About modal footer, refreshed code comments, and established <code>PLAYER.md</code>, <code>CHANGELOG.md</code>, <code>AGENTS.md</code>, and <code>.agents/rules/ali-player.md</code>.</li>
+                    <li><strong>Authoritative Metadata Discovery &amp; Tracks Header Layout:</strong> Added clean-first search queries, bootleg filtering, folder-level <strong>Rescan for Meta</strong>, left-floated 100px cover header with disk folder sub-label and <code>Artist | Year</code> line, and full multi-line track path display.</li>
+                    <li><strong>Drag-and-Drop Organization, Native Move &amp; Auto-Resume:</strong> Added sidebar drag-and-drop moving and inline <code>F2</code>/context-menu renaming backed by serialized FIFO File System Access <code>.move()</code> sync, automatic library handle resume, stale temp/swap cleanup on open, and a lowercase About / How to Use modal.</li>
+                </ul>
+            </div>
+        </section>
+    </main>
+</body>
+</html>

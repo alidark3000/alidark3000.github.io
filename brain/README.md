@@ -1,7 +1,7 @@
 # Ali Brain • System Manual & Architecture
 
 > **Local-First Autonomous Personal Knowledge Base**  
-> Current Version: **v2.8.138** • [Online App](index.html) • [HTML Documentation](readme.html) • [Changelog](changelog.html)
+> Current Version: **v2.8.140** • [Online App](index.html) • [HTML Documentation](readme.html) • [Changelog](changelog.html)
 
 ---
 
@@ -18,6 +18,7 @@
 9. [Settings & Workspace Management](#9-settings--workspace-management)
 10. [Keyboard Shortcuts & Gestures](#10-keyboard-shortcuts--gestures)
 11. [Deep Linking & URL Shortcuts](#11-deep-linking--url-shortcuts)
+12. [3D Connection Visualizer (Experimental)](#12-3d-connection-visualizer-experimental)
 
 ---
 
@@ -170,6 +171,7 @@ Ali Brain is built for high-speed, keyboard-driven navigation, writing, and cura
 | <kbd>Cmd</kbd> + <kbd>Z</kbd> &nbsp;/&nbsp; <kbd>Ctrl</kbd> + <kbd>Z</kbd> | Undo note modification or deletion (when not in a text input) |
 | <kbd>Cmd</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd> &nbsp;/&nbsp; <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd> &nbsp;/&nbsp; <kbd>Ctrl</kbd> + <kbd>Y</kbd> | Redo previously undone note modification (when not in a text input) |
 | <kbd>Cmd</kbd> + <kbd>J</kbd> &nbsp;/&nbsp; <kbd>Cmd</kbd> + <kbd>L</kbd> &nbsp;/&nbsp; <kbd>Ctrl</kbd> + <kbd>J</kbd> | Toggle contextual AI Assistant drawer for the active note |
+| <kbd>Cmd</kbd> + <kbd>Shift</kbd> + <kbd>G</kbd> &nbsp;/&nbsp; <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>G</kbd> | Toggle fullscreen Experimental 3D Connection Visualizer (<kbd>Escape</kbd> clears focus or exits) |
 
 ### Note Editing & Focus Mode
 
@@ -219,6 +221,15 @@ Ali Brain supports deep links via URL query parameters (`?action=...`) and hash 
   - **Filter & Layout Parameters:** Combine `?project=`, `?category=`, `?tag=`, `?type=` (`all`, `default`, or comma-separated types like `note,web`), `?search=`, `?assistant=1|0`, `?scope=brain|selected`, `?sidebar=1|0`, and `?list=1|0`.
 - **Landing Screen Queueing & In-Tab Hash Links:** If your workspace requires clicking **Resume** or selecting a JSON file on load, the queued deep link displays on the landing card and runs automatically as soon as the workspace opens. Hash deep links (`#new-focus`, `#/entry/42`) also execute immediately without reloading when triggered while the workspace is already open.
 
+## 12. 3D Connection Visualizer (Experimental)
+
+Explore your knowledge base in a dedicated fullscreen 3D space that takes over the entire viewport. Launch it via the top-right **circle-nodes** button or <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd> (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd>), and press <kbd>Escape</kbd> or click **Exit** to return.
+
+- **Taxonomy & Reference Layers (Categories Default):** Defaults to **Categories** (plus any discovered **AI Links**), with independent toggles for **Projects**, **Tags**, and **Refs** (explicit `[Ref: N]` / `[[kb-ref:ID]]` citations). Switch between **Hub Nodes** (taxonomies act as luminous spatial anchors that cluster related notes) and **Direct Links** (weighted entry-to-entry edges).
+- **In-Graph Filtering & Scope:** Click **Filters** (opens on **Categories** by default) to filter nodes by specific Categories, Projects, Tags, Entry Types, or AI link strength/relationship type, hide unconnected nodes, or toggle **Filter** mode inside the search bar. Switch the base scope between your active sidebar filters (**Filtered**) or your entire vault (**All**).
+- **LLM-Reasoned Links & Thematic Clusters:** Click **Discover AI Links** to analyze entry summaries using your configured Gemini or Local AI model. Discovers non-obvious conceptual relationships (`tension`, `builds-on`, `evidence`, `bridge`, `cause-effect`, `synthesis`) with strength ratings, human-readable explanations, and thematic **Cluster Summaries** cached in IndexedDB for instant reopening.
+- **Summaries Everywhere:** Hover any node or edge for an instant summary/reason tooltip; click a node to smoothly fly the camera in, spotlight its 1-hop neighborhood, inspect its full summary, key takeaways, taxonomies, and connections, generate an on-demand **Neighborhood Synthesis**, or jump straight to that note in Ali Brain. Click any edge to inspect the connection reasoning alongside both linked entries' summaries.
+
 ---
 
-*Ali Brain • Documentation updated for **v2.8.138** • Local-First Autonomous Knowledge Base*
+*Ali Brain • Documentation updated for **v2.8.140** • Local-First Autonomous Knowledge Base*
