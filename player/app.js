@@ -127,6 +127,7 @@ async function restoreMetaSnapshot(snapshot) {
             }
         }
     }
+    syncNowPlayingDisplays();
     renderQueue();
 }
 
@@ -188,6 +189,7 @@ async function applyQueueSnapshot(targetQueue, targetIndex) {
     }
 
     updateNowPlayingJumpToAlbum();
+    syncNowPlayingDisplays();
     renderQueue();
     renderTracks(State.currentTracks);
 }
@@ -212,6 +214,7 @@ let isDecodingFallback = false;
 // DOM Elements
 const DOM = {
     appContainer: document.getElementById('app-container'),
+    workspaceLeft: document.getElementById('workspace-left'),
     explorerPane: document.getElementById('explorer-pane'),
     btnToggleSidebarCovers: document.getElementById('btn-toggle-sidebar-covers'),
     btnOpen: document.getElementById('btn-open-folder'),
@@ -238,10 +241,8 @@ const DOM = {
     // Queue Drawer
     queueDrawer: document.getElementById('queue-drawer'),
     btnQueue: document.getElementById('btn-queue'),
-    btnCloseQueue: document.getElementById('btn-close-queue'),
     btnShuffleQueue: document.getElementById('btn-shuffle-queue'),
     btnClearQueue: document.getElementById('btn-clear-queue'),
-    queueCountBadge: document.getElementById('queue-count-badge'),
     queueNowPlaying: document.getElementById('queue-now-playing'),
     queueList: document.getElementById('queue-list'),
 
@@ -266,6 +267,7 @@ const DOM = {
     folderImageInput: document.getElementById('folder-image-input'),
     
     // Player
+    playerPane: document.getElementById('player-pane'),
     audio: document.getElementById('audio-player'),
     btnPlayPause: document.getElementById('btn-play-pause'),
     btnPrev: document.getElementById('btn-prev'),
@@ -276,6 +278,16 @@ const DOM = {
     npArtist: document.getElementById('np-artist'),
     npMeta: document.getElementById('np-meta'),
     npArt: document.getElementById('np-art'),
+    queueNpShowcase: document.getElementById('queue-np-showcase'),
+    queueNpArt: document.getElementById('queue-np-art'),
+    queueNpDetails: document.getElementById('queue-np-details'),
+    queueNpTitle: document.getElementById('queue-np-title'),
+    btnQueueMetaInfo: document.getElementById('btn-queue-meta-info'),
+    btnQueueJumpToAlbum: document.getElementById('btn-queue-jump-to-album'),
+    queueNpMetaPanel: document.getElementById('queue-np-meta-panel'),
+    queueNpPath: document.getElementById('queue-np-path'),
+    queueNpArtist: document.getElementById('queue-np-artist'),
+    queueNpMeta: document.getElementById('queue-np-meta'),
     
     // Scrubber
     timeCurrent: document.getElementById('time-current'),
@@ -312,6 +324,15 @@ const DB_NAME = 'BasePlayerDB';
 const DB_STORE_HANDLES = 'handles';
 const DB_STORE_META = 'meta_cache';
 const NO_ART_SVG = `data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' fill='%2388888820'/><text x='50' y='50' fill='%23888888' font-family='sans-serif' font-size='13' text-anchor='middle' dominant-baseline='middle'>No Art</text></svg>`;
+const brokenArtworkUrls = new Set();
+
+function isPlaceholderArtworkSrc(src) {
+    return !src || src === NO_ART_SVG || src.includes('data:image/svg+xml');
+}
+
+function isValidArtworkUrl(url) {
+    return Boolean(url && typeof url === 'string' && !isPlaceholderArtworkSrc(url) && !brokenArtworkUrls.has(url));
+}
 
 function getDB() {
     return new Promise((resolve, reject) => {
@@ -979,27 +1000,59 @@ document.addEventListener('DOMContentLoaded', async () => {
             jumpToPlayingTrackAlbum();
         });
     }
+    if (DOM.btnQueueJumpToAlbum) {
+        DOM.btnQueueJumpToAlbum.addEventListener('click', (e) => {
+            e.stopPropagation();
+            jumpToPlayingTrackAlbum();
+        });
+    }
     DOM.audio.addEventListener('timeupdate', updateProgress);
     DOM.audio.addEventListener('loadedmetadata', handleAudioLoadedMetadata);
     DOM.audio.addEventListener('ended', handleTrackEnded);
     DOM.audio.addEventListener('error', handleAudioError);
     DOM.seekSlider.addEventListener('input', seekAudio);
     DOM.volumeSlider.addEventListener('input', (e) => { DOM.audio.volume = e.target.value; });
-    if (DOM.npArt) {
-        DOM.npArt.addEventListener('error', () => {
-            if (DOM.npArt.src === NO_ART_SVG || DOM.npArt.src.includes('data:image/svg+xml')) return;
-            const currentPath = State.queueIndex !== -1 ? State.queue[State.queueIndex] : null;
-            if (currentPath) {
-                if (State.meta[currentPath] && State.meta[currentPath].artworkUrl && State.meta[currentPath].artworkUrl.startsWith('blob:')) {
-                    delete State.meta[currentPath].artworkUrl;
+    const handleNpArtError = (failedSrc) => {
+        if (!isPlaceholderArtworkSrc(failedSrc)) {
+            brokenArtworkUrls.add(failedSrc);
+        }
+        const currentPath = State.queueIndex !== -1 ? State.queue[State.queueIndex] : null;
+        if (currentPath) {
+            if (State.meta[currentPath] && State.meta[currentPath].artworkUrl && (State.meta[currentPath].artworkUrl === failedSrc || State.meta[currentPath].artworkUrl.startsWith('blob:'))) {
+                delete State.meta[currentPath].artworkUrl;
+            }
+            const dirPath = currentPath.includes('/') ? currentPath.substring(0, currentPath.lastIndexOf('/')) : '';
+            const folderNode = findNodeByPath(State.tree, dirPath);
+            if (folderNode) {
+                if (folderNode.artUrl === failedSrc) {
+                    folderNode.artUrl = null;
                 }
-                const recoveredArt = getArtworkForTrack(currentPath);
-                if (recoveredArt && recoveredArt !== DOM.npArt.src) {
-                    DOM.npArt.src = recoveredArt;
-                    return;
+                for (const f of (folderNode.files || [])) {
+                    if (State.meta[f] && State.meta[f].artworkUrl === failedSrc) {
+                        delete State.meta[f].artworkUrl;
+                    }
                 }
             }
-            DOM.npArt.src = NO_ART_SVG;
+            const recoveredArt = getArtworkForTrack(currentPath);
+            if (isValidArtworkUrl(recoveredArt) && recoveredArt !== failedSrc) {
+                DOM.npArt.src = recoveredArt;
+                syncNowPlayingDisplays();
+                return;
+            }
+        }
+        DOM.npArt.src = NO_ART_SVG;
+        syncNowPlayingDisplays();
+    };
+    if (DOM.npArt) {
+        DOM.npArt.addEventListener('error', () => {
+            if (isPlaceholderArtworkSrc(DOM.npArt.src)) return;
+            handleNpArtError(DOM.npArt.src);
+        });
+    }
+    if (DOM.queueNpArt) {
+        DOM.queueNpArt.addEventListener('error', () => {
+            if (isPlaceholderArtworkSrc(DOM.queueNpArt.src)) return;
+            handleNpArtError(DOM.queueNpArt.src);
         });
     }
     
@@ -1021,14 +1074,25 @@ document.addEventListener('DOMContentLoaded', async () => {
         queueUserOverridden = true;
         toggleQueueDrawer();
     });
-    DOM.btnCloseQueue.addEventListener('click', () => {
-        queueUserOverridden = true;
-        setQueueDrawerOpen(false);
-    });
-    DOM.btnShuffleQueue.addEventListener('click', shuffleQueue);
-    DOM.btnClearQueue.addEventListener('click', clearQueue);
-    if (window.innerWidth >= 1800) {
-        setQueueDrawerOpen(true);
+    if (DOM.btnShuffleQueue) DOM.btnShuffleQueue.addEventListener('click', shuffleQueue);
+    if (DOM.btnClearQueue) DOM.btnClearQueue.addEventListener('click', clearQueue);
+    if (DOM.btnQueueMetaInfo && DOM.queueNpMetaPanel) {
+        DOM.btnQueueMetaInfo.addEventListener('click', () => {
+            const expanded = DOM.queueNpMetaPanel.classList.toggle('expanded');
+            DOM.btnQueueMetaInfo.classList.toggle('active', expanded);
+            DOM.btnQueueMetaInfo.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+        });
+    }
+    setQueueDrawerOpen(window.innerWidth >= 1200);
+
+    if (typeof ResizeObserver !== 'undefined' && DOM.waveformCanvas && DOM.waveformCanvas.parentElement) {
+        const waveformResizeObserver = new ResizeObserver(() => {
+            if (State.queueIndex >= 0 && State.queue[State.queueIndex]) {
+                const peaks = (State.meta[State.queue[State.queueIndex]] || {}).waveform;
+                if (peaks) drawWaveform(peaks);
+            }
+        });
+        waveformResizeObserver.observe(DOM.waveformCanvas.parentElement);
     }
 
     // Global Context Menu & Expanded Queue Album Dismissal
@@ -1173,10 +1237,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
     }
 
-    // Window resize listener to recompute waveform canvas dimensions
+    // Window resize listener to sync player pane mount and recompute waveform canvas dimensions
     window.addEventListener('resize', () => {
-        if (!queueUserOverridden) {
-            setQueueDrawerOpen(window.innerWidth >= 1800);
+        if (window.innerWidth > 768 && !queueUserOverridden) {
+            setQueueDrawerOpen(window.innerWidth >= 1200);
+        } else {
+            syncPlayerPaneMount();
         }
         if (State.queueIndex !== -1 && State.queue[State.queueIndex]) {
             const path = State.queue[State.queueIndex];
@@ -1444,10 +1510,17 @@ async function loadLibrary(dirHandle) {
 
     if (hasDisk && (!hasIdb || diskResult.mtime > lastKnownDiskMtime)) {
         Object.assign(State.meta, idbEntries, diskEntries);
-        // Preserve per-track data: embedded art from IndexedDB when disk omitted large base64 strings
+        // Preserve per-track data: embedded art and waveforms from IndexedDB when disk omitted or predated them
         for (const k of Object.keys(diskEntries)) {
+            const extra = {};
             if (!State.meta[k].artworkUrl && idbEntries[k]?.artworkUrl?.startsWith('data:')) {
-                State.meta[k] = { ...State.meta[k], artworkUrl: idbEntries[k].artworkUrl };
+                extra.artworkUrl = idbEntries[k].artworkUrl;
+            }
+            if ((!State.meta[k].waveform || !State.meta[k].waveform.length) && Array.isArray(idbEntries[k]?.waveform) && idbEntries[k].waveform.length > 0) {
+                extra.waveform = idbEntries[k].waveform;
+            }
+            if (Object.keys(extra).length > 0) {
+                State.meta[k] = { ...State.meta[k], ...extra };
             }
         }
         await saveLocalIndexedDBCache(true);
@@ -1661,7 +1734,7 @@ async function parseLocalTrackTags(path, handle, meta, force = false) {
                     meta.albumArtist = tags.albumArtist;
                 }
 
-                if (tags.picture && (force || !meta.artworkUrl)) {
+                if (tags.picture && (force || !isValidArtworkUrl(meta.artworkUrl))) {
                     try {
                         const { data, format } = tags.picture;
                         let base64String = "";
@@ -1669,6 +1742,19 @@ async function parseLocalTrackTags(path, handle, meta, force = false) {
                             base64String += String.fromCharCode(data[i]);
                         }
                         meta.artworkUrl = `data:${format};base64,${window.btoa(base64String)}`;
+                        if (State.queueIndex !== -1 && State.queue[State.queueIndex] && isPlaceholderArtworkSrc(DOM.npArt?.src)) {
+                            const curPath = State.queue[State.queueIndex];
+                            const curDir = curPath.includes('/') ? curPath.substring(0, curPath.lastIndexOf('/')) : '';
+                            const itemDir = path.includes('/') ? path.substring(0, path.lastIndexOf('/')) : '';
+                            if (curDir === itemDir) {
+                                const resolved = getArtworkForTrack(curPath);
+                                if (isValidArtworkUrl(resolved)) {
+                                    DOM.npArt.src = resolved;
+                                    syncNowPlayingDisplays();
+                                    renderQueue();
+                                }
+                            }
+                        }
                     } catch (errPic) {
                         console.warn("Failed to decode ID3/MP4 picture", errPic);
                     }
@@ -1688,10 +1774,11 @@ async function parseLocalTrackTags(path, handle, meta, force = false) {
         changed = true;
     }
 
-    if (!meta.artworkUrl) {
+    if (!isValidArtworkUrl(meta.artworkUrl)) {
         const folderNode = findNodeByPath(State.tree, path.includes('/') ? path.substring(0, path.lastIndexOf('/')) : '');
-        if (folderNode && folderNode.artUrl) {
-            meta.artworkUrl = folderNode.artUrl;
+        const folderArt = folderNode ? getEffectiveNodeArt(folderNode) : null;
+        if (isValidArtworkUrl(folderArt)) {
+            meta.artworkUrl = folderArt;
         }
     }
 
@@ -1734,6 +1821,7 @@ async function processMetadataQueue() {
             const currentArt = getArtworkForTrack(currentPlayingPath);
             if (currentArt && (DOM.npArt.src === NO_ART_SVG || DOM.npArt.src.includes('data:image/svg+xml') || !DOM.npArt.src)) {
                 DOM.npArt.src = currentArt;
+                syncNowPlayingDisplays();
                 const currentMeta = State.meta[currentPlayingPath];
                 if (currentMeta) updateMediaSession(currentMeta, currentArt);
             }
@@ -1838,6 +1926,7 @@ async function rescanFolderMetadata(folderNode, tracksOverride = null, label = '
                 }
             }
         }
+        syncNowPlayingDisplays();
         renderQueue();
         const afterSnapshot = snapshotMetaMap(trackPaths);
         pushUndoAction({
@@ -1920,6 +2009,7 @@ async function useLocalFolderMetadata(folderNode, tracksOverride = null, label =
                 }
             }
         }
+        syncNowPlayingDisplays();
         renderQueue();
         const afterSnapshot = snapshotMetaMap(trackPaths);
         pushUndoAction({
@@ -2116,6 +2206,7 @@ async function saveEditMetaModal(e) {
                 }
             }
         }
+        syncNowPlayingDisplays();
         renderQueue();
         const afterSnapshot = snapshotMetaMap(tracks);
         pushUndoAction({
@@ -2734,6 +2825,7 @@ function updateCurrentNowPlayingMetaDisplay() {
     const dotIdx = path.lastIndexOf('.');
     const fallbackExt = dotIdx !== -1 ? path.substring(dotIdx) : '';
     DOM.npMeta.textContent = formatNowPlayingMetaText(meta, meta.size || 0, fallbackExt);
+    syncNowPlayingDisplays();
 }
 
 function readID3Tags(file) {
@@ -3501,6 +3593,7 @@ async function resolveMissingFolderArtwork(rootNode = State.tree, forceRefresh =
                 // If currently playing track is in this folder, update now playing immediately
                 if (State.queueIndex !== -1 && folder.files.includes(State.queue[State.queueIndex])) {
                     DOM.npArt.src = artUrl;
+                    syncNowPlayingDisplays();
                     const curMeta = State.meta[State.queue[State.queueIndex]];
                     if (curMeta) updateMediaSession(curMeta, artUrl);
                 }
@@ -3526,6 +3619,7 @@ async function resolveTrackArtwork(path, parentNode) {
         meta.artworkUrl = existingArt;
         if (State.queueIndex !== -1 && State.queue[State.queueIndex] === path) {
             DOM.npArt.src = existingArt;
+            syncNowPlayingDisplays();
             updateMediaSession(meta, existingArt);
         }
         queueMetaSave(path, {
@@ -3539,6 +3633,37 @@ async function resolveTrackArtwork(path, parentNode) {
     const targetFolderNode = parentNode || findNodeByPath(State.tree, path.includes('/') ? path.substring(0, path.lastIndexOf('/')) : '') || State.tree;
     const folderName = targetFolderNode ? targetFolderNode.name : '';
 
+    // Before fetching remotely, ensure local folder images and sibling track tags are checked
+    if (targetFolderNode) {
+        if (!isValidArtworkUrl(targetFolderNode.artUrl) && Array.isArray(targetFolderNode.images) && targetFolderNode.images.length > 0) {
+            await resolveFolderLocalArt(targetFolderNode);
+        }
+        if (!getArtworkForTrack(path) && Array.isArray(targetFolderNode.files)) {
+            for (const sibPath of targetFolderNode.files) {
+                if (sibPath === path) continue;
+                const sibMeta = State.meta[sibPath];
+                const sibHandle = State.files.get(sibPath);
+                if (sibMeta && sibHandle && !sibMeta.id3_parsed) {
+                    const changed = await parseLocalTrackTags(sibPath, sibHandle, sibMeta, false);
+                    if (changed) queueMetaSave(sibPath);
+                }
+                if (isValidArtworkUrl(sibMeta?.artworkUrl)) break;
+            }
+        }
+        const sameFolderArt = getArtworkForTrack(path);
+        if (isValidArtworkUrl(sameFolderArt)) {
+            meta.artworkUrl = sameFolderArt;
+            if (State.queueIndex !== -1 && State.queue[State.queueIndex] === path) {
+                DOM.npArt.src = sameFolderArt;
+                syncNowPlayingDisplays();
+                updateMediaSession(meta, sameFolderArt);
+            }
+            updateTreeNodeArt(targetFolderNode);
+            renderQueue();
+            return;
+        }
+    }
+
     try {
         const externalArtUrl = await scrubOpenSourceArtwork(meta.title, meta.artist, meta.album, folderName);
         if (externalArtUrl) {
@@ -3546,6 +3671,7 @@ async function resolveTrackArtwork(path, parentNode) {
             
             if (State.queueIndex !== -1 && State.queue[State.queueIndex] === path) {
                 DOM.npArt.src = externalArtUrl;
+                syncNowPlayingDisplays();
                 updateMediaSession(meta, externalArtUrl);
             }
             if (targetFolderNode) {
@@ -4363,6 +4489,7 @@ async function moveOrRenameTrack(oldPath, destFolderPath, newFileName, newTitle 
     if (State.queueIndex !== -1 && State.queue[State.queueIndex] === newPath) {
         DOM.npTitle.textContent = existingMeta.title || existingMeta.name;
         if (DOM.npPath) DOM.npPath.textContent = formatDisplayTrackPath(newPath);
+        syncNowPlayingDisplays();
         updateMediaSession(existingMeta, getArtworkForTrack(newPath) || '');
     }
 
@@ -4517,6 +4644,7 @@ async function moveOrRenameFolder(oldFolderPath, destParentPath, newFolderName, 
         const curArt = getArtworkForTrack(curPath);
         if (DOM.npPath) DOM.npPath.textContent = formatDisplayTrackPath(curPath);
         if (curArt) DOM.npArt.src = curArt;
+        syncNowPlayingDisplays();
         if (curMeta) updateMediaSession(curMeta, curArt || '');
     }
 
@@ -4935,6 +5063,7 @@ async function saveFolderCoverImage(folderNode, file, options = {}) {
             const curPath = State.queue[State.queueIndex];
             if (Array.isArray(folderNode.files) && folderNode.files.includes(curPath)) {
                 DOM.npArt.src = folderNode.artUrl;
+                syncNowPlayingDisplays();
                 const curMeta = State.meta[curPath];
                 if (curMeta) updateMediaSession(curMeta, folderNode.artUrl);
             }
@@ -5008,6 +5137,7 @@ async function saveFolderCoverImage(folderNode, file, options = {}) {
                         const curPath = State.queue[State.queueIndex];
                         const curArt = getArtworkForTrack(curPath);
                         DOM.npArt.src = curArt || NO_ART_SVG;
+                        syncNowPlayingDisplays();
                         const curMeta = State.meta[curPath];
                         if (curMeta) updateMediaSession(curMeta, curArt || '');
                     }
@@ -5114,6 +5244,7 @@ async function renameAlbumFolderInApp(node, rawNewTitle) {
                 }
             }
         }
+        syncNowPlayingDisplays();
         renderQueue();
         const afterSnapshot = snapshotMetaMap(trackPaths);
         pushUndoAction({
@@ -5703,17 +5834,57 @@ function getPlayingTrackFolderKey() {
     return lastSlash !== -1 ? currentPath.substring(0, lastSlash) : '__direct__';
 }
 
+function syncNowPlayingDisplays() {
+    const hasTrack = State.queueIndex >= 0 && State.queueIndex < State.queue.length;
+    const title = DOM.npTitle ? DOM.npTitle.textContent : 'No Track Selected';
+    const pathText = DOM.npPath ? DOM.npPath.textContent : '';
+    const artist = DOM.npArtist ? DOM.npArtist.textContent : '';
+    const metaText = DOM.npMeta ? DOM.npMeta.textContent : '';
+    let artSrc = DOM.npArt ? DOM.npArt.src : NO_ART_SVG;
+    if (hasTrack && isPlaceholderArtworkSrc(artSrc)) {
+        const curPath = State.queue[State.queueIndex];
+        const fallbackArt = getArtworkForTrack(curPath);
+        if (isValidArtworkUrl(fallbackArt)) {
+            artSrc = fallbackArt;
+            if (DOM.npArt) DOM.npArt.src = fallbackArt;
+        }
+    }
+    const jumpHidden = DOM.btnJumpToAlbum ? DOM.btnJumpToAlbum.classList.contains('hidden') : true;
+
+    if (DOM.queueNpArt) {
+        DOM.queueNpArt.classList.toggle('hidden', !hasTrack);
+    }
+    if (DOM.queueNpDetails) {
+        DOM.queueNpDetails.classList.toggle('hidden', !hasTrack);
+    }
+    if (!hasTrack && DOM.queueNpMetaPanel && DOM.btnQueueMetaInfo) {
+        DOM.queueNpMetaPanel.classList.remove('expanded');
+        DOM.btnQueueMetaInfo.classList.remove('active');
+        DOM.btnQueueMetaInfo.setAttribute('aria-expanded', 'false');
+    }
+    if (DOM.queueNpArt && artSrc) DOM.queueNpArt.src = artSrc;
+    if (DOM.queueNpTitle) DOM.queueNpTitle.textContent = title;
+    if (DOM.queueNpPath) DOM.queueNpPath.textContent = pathText;
+    if (DOM.queueNpArtist) DOM.queueNpArtist.textContent = artist;
+    if (DOM.queueNpMeta) DOM.queueNpMeta.textContent = metaText;
+    if (DOM.btnQueueJumpToAlbum) {
+        DOM.btnQueueJumpToAlbum.classList.toggle('hidden', jumpHidden);
+    }
+}
+
 function updateNowPlayingJumpToAlbum() {
-    if (!DOM.btnJumpToAlbum) return;
+    if (!DOM.btnJumpToAlbum && !DOM.btnQueueJumpToAlbum) return;
     const targetKey = getPlayingTrackFolderKey();
     if (!targetKey || State.currentFolderPath === targetKey) {
-        DOM.btnJumpToAlbum.classList.add('hidden');
+        if (DOM.btnJumpToAlbum) DOM.btnJumpToAlbum.classList.add('hidden');
+        if (DOM.btnQueueJumpToAlbum) DOM.btnQueueJumpToAlbum.classList.add('hidden');
         return;
     }
     const targetExists = targetKey === '__direct__'
         ? !!findTreeRowElement('__direct__')
         : !!findNodeByPath(State.tree, targetKey);
-    DOM.btnJumpToAlbum.classList.toggle('hidden', !targetExists);
+    if (DOM.btnJumpToAlbum) DOM.btnJumpToAlbum.classList.toggle('hidden', !targetExists);
+    if (DOM.btnQueueJumpToAlbum) DOM.btnQueueJumpToAlbum.classList.toggle('hidden', !targetExists);
 }
 
 function jumpToPlayingTrackAlbum() {
@@ -5813,6 +5984,7 @@ function selectExplorerRow(rowEl, tracks, label, isInitial = false, path = null)
     if (DOM.btnShuffleAll) DOM.btnShuffleAll.disabled = tracks.length === 0;
     if (DOM.btnShuffleAlbums) DOM.btnShuffleAlbums.disabled = getTrackAlbumGroups(tracks).length <= 1;
     updateNowPlayingJumpToAlbum();
+    scheduleWaveformPrewarm(900);
 }
 
 function autoSelectInitialFolder() {
@@ -5857,23 +6029,30 @@ function autoSelectInitialFolder() {
 
 function getEffectiveNodeArt(node) {
     if (!node) return null;
-    if (node.artUrl) return node.artUrl;
-    for (const f of node.files) {
+    if (isValidArtworkUrl(node.artUrl)) return node.artUrl;
+    let blobFallback = null;
+    for (const f of (node.files || [])) {
         const m = State.meta[f];
-        if (m && m.artworkUrl && !m.artworkUrl.startsWith('blob:')) return m.artworkUrl;
+        if (m && isValidArtworkUrl(m.artworkUrl)) {
+            if (!m.artworkUrl.startsWith('blob:')) return m.artworkUrl;
+            if (!blobFallback) blobFallback = m.artworkUrl;
+        }
     }
-    for (const k in node.children) {
+    if (blobFallback) return blobFallback;
+    for (const k in (node.children || {})) {
         const subArt = getEffectiveNodeArt(node.children[k]);
         if (subArt) return subArt;
     }
     return null;
 }
 
-// Hierarchically resolve artwork for any track (direct metadata, parent/ancestor folders, or selected folder)
+// Hierarchically resolve artwork for any track (direct metadata, same/ancestor folder art, or selected folder)
 function getArtworkForTrack(path) {
     if (!path) return null;
     const meta = State.meta[path];
-    if (meta && meta.artworkUrl && !meta.artworkUrl.startsWith('blob:')) return meta.artworkUrl;
+    if (meta && isValidArtworkUrl(meta.artworkUrl) && !meta.artworkUrl.startsWith('blob:')) {
+        return meta.artworkUrl;
+    }
     
     // 1. Walk up from track's parent folder all the way to root
     let dirPath = path.includes('/') ? path.substring(0, path.lastIndexOf('/')) : '';
@@ -5881,11 +6060,15 @@ function getArtworkForTrack(path) {
         const node = findNodeByPath(State.tree, dirPath);
         if (node) {
             const art = getEffectiveNodeArt(node);
-            if (art) return art;
+            if (isValidArtworkUrl(art)) return art;
         }
         if (!dirPath) break;
         const lastSlash = dirPath.lastIndexOf('/');
         dirPath = lastSlash !== -1 ? dirPath.substring(0, lastSlash) : '';
+    }
+
+    if (meta && isValidArtworkUrl(meta.artworkUrl)) {
+        return meta.artworkUrl;
     }
     
     // 2. Check currently selected folder in Library explorer
@@ -6082,7 +6265,7 @@ function createTracklistAlbumDividerRow(folderPath, groupCount, allPaths, firstT
         : `<div class="tracks-album-divider-cover placeholder"><i class="fa-solid ${isRootGroup ? 'fa-folder-open' : 'fa-record-vinyl'}"></i></div>`;
 
     const td = document.createElement('td');
-    td.colSpan = 6;
+    td.colSpan = 4;
     td.innerHTML = `
         <div class="tracks-album-divider-inner">
             <div class="tracks-album-divider-link" title="Open ${safeTitle}">
@@ -6189,8 +6372,6 @@ function renderTracks(paths) {
         tr.innerHTML = `
             <td class="track-num">${displayNum}</td>
             <td><span class="track-title-text">${escapeHtml(meta.title || meta.name)}</span></td>
-            <td>${escapeHtml(meta.artist || '')}</td>
-            <td>${escapeHtml(meta.album || '')}</td>
             <td>${meta.duration ? formatTime(meta.duration) : '-'}</td>
             <td>${meta.ext ? escapeHtml(meta.ext.substring(1).toUpperCase()) : ''}</td>
         `;
@@ -6308,7 +6489,16 @@ async function playTrackQueue(queue, index, options = {}) {
             resolveTrackArtwork(path, parentNode);
         }
 
+        syncNowPlayingDisplays();
         updateMediaSession(meta, artSrc || '');
+
+        // Render cached waveform immediately at 0ms before awaiting playback start
+        if (meta.waveform && Array.isArray(meta.waveform) && meta.waveform.length > 0) {
+            drawWaveform(meta.waveform);
+        } else if (DOM.waveformCanvas) {
+            const ctx = DOM.waveformCanvas.getContext('2d');
+            ctx.clearRect(0, 0, DOM.waveformCanvas.width, DOM.waveformCanvas.height);
+        }
         
         DOM.btnPlayPause.disabled = false;
         DOM.btnPrev.disabled = index === 0;
@@ -6331,29 +6521,19 @@ async function playTrackQueue(queue, index, options = {}) {
             }
             if (playError.name === 'NotAllowedError') {
                 DOM.btnPlayPause.innerHTML = '<i class="fa-solid fa-play"></i>';
-                return;
-            }
-            
-            // Check if audio has already begun playing despite the promise rejection
-            if (!DOM.audio.paused) {
+            } else if (!DOM.audio.paused) {
                 DOM.btnPlayPause.innerHTML = '<i class="fa-solid fa-pause"></i>';
-                return;
+            } else {
+                // Real decode / format failure: attempt fallback
+                await attemptAudioFallback(file, path);
             }
-
-            // Real decode / format failure: attempt fallback
-            await attemptAudioFallback(file, path);
         }
         
-        // Generate/Load Waveform (uses cached waveform peaks if already saved)
-        if (meta.waveform && Array.isArray(meta.waveform) && meta.waveform.length > 0) {
-            drawWaveform(meta.waveform);
+        // Generate waveform if not cached yet, then pre-warm upcoming queue waveforms across all formats
+        if (!meta.waveform || !Array.isArray(meta.waveform) || meta.waveform.length === 0) {
+            generateWaveform(file, path).then(() => scheduleWaveformPrewarm(350));
         } else {
-            const canvas = DOM.waveformCanvas;
-            if (canvas) {
-                const ctx = canvas.getContext('2d');
-                ctx.clearRect(0, 0, canvas.width, canvas.height);
-            }
-            generateWaveform(file, path);
+            scheduleWaveformPrewarm(450);
         }
         
         renderQueue();
@@ -6416,21 +6596,8 @@ function predecodeNextTrack() {
                     console.log('[BasePlayer] Pre-decoded next track into cache:', nextPath);
                     
                     // Pre-compute waveform peaks for upcoming track so transition is instantaneous
-                    const nextMeta = State.meta[nextPath];
-                    if (nextMeta && (!nextMeta.waveform || !nextMeta.waveform.length) && decoded && decoded.decodedResult) {
-                        const peaks = extractWaveformPeaks(decoded.decodedResult);
-                        if (peaks && peaks.length > 0) {
-                            nextMeta.waveform = peaks;
-                            const dur = decoded.decodedResult.duration || (decoded.decodedResult.length && decoded.decodedResult.sampleRate ? decoded.decodedResult.length / decoded.decodedResult.sampleRate : 0);
-                            if (dur && (!nextMeta.duration || isNaN(nextMeta.duration))) {
-                                nextMeta.duration = dur;
-                                updateTrackDurationInView(nextPath, dur);
-                            }
-                            if (!nextMeta.bitrate && dur > 0 && (nextMeta.audioDataBytes || nextMeta.size)) {
-                                nextMeta.bitrate = Math.round(((nextMeta.audioDataBytes || nextMeta.size) * 8) / (dur * 1000));
-                            }
-                            queueMetaSave(nextPath, { diskDelayMs: 15000 });
-                        }
+                    if (decoded && decoded.decodedResult) {
+                        applyDecodedAudioMetadata(nextPath, decoded.decodedResult);
                     }
                 } catch (e) {
                     // AAC or other natively handled format doesn't need pre-decoding
@@ -6683,59 +6850,203 @@ function extractWaveformPeaks(decodedResult) {
     });
 }
 
-async function generateWaveform(file, path) {
-    if (!State.audioContext) {
-        State.audioContext = new (window.AudioContext || window.webkitAudioContext)();
-    }
-    if (State.audioContext.state === 'suspended') {
-        try { await State.audioContext.resume(); } catch (e) {}
-    }
-    
-    try {
-        const arrayBuffer = await file.arrayBuffer();
-        let decodedResult = null;
-        
-        // 1. Try native Web Audio API decodeAudioData
-        try {
-            decodedResult = await State.audioContext.decodeAudioData(arrayBuffer.slice(0));
-        } catch (eNativeDecode) {
-            // 2. Fallback to software decoder for ALAC / lossless M4A
-            try {
-                const decoded = await decodeAudioFallback(file, path);
-                decodedResult = decoded.decodedResult;
-            } catch (eDecFallback) {
-                console.warn("[BasePlayer] Fallback decoder failed for waveform:", eDecFallback);
-            }
+const inFlightWaveformTasks = new Map();
+let waveformPrewarmTimer = null;
+let waveformPrewarmRunning = false;
+let waveformPrewarmToken = 0;
+
+function applyDecodedAudioMetadata(path, decodedResult) {
+    if (!decodedResult || !State.meta[path]) return null;
+    const meta = State.meta[path];
+    let peaks = (meta.waveform && Array.isArray(meta.waveform) && meta.waveform.length > 0) ? meta.waveform : null;
+    let changed = false;
+
+    if (!peaks) {
+        peaks = extractWaveformPeaks(decodedResult);
+        if (peaks && peaks.length > 0) {
+            meta.waveform = peaks;
+            changed = true;
         }
-        
-        if (!decodedResult) return;
-        
-        const peaks = extractWaveformPeaks(decodedResult);
-        if (!peaks || peaks.length === 0) return;
-        
-        // Only draw to canvas if this track is still the current active track
+    }
+
+    const dur = decodedResult.duration || (decodedResult.length && decodedResult.sampleRate ? decodedResult.length / decodedResult.sampleRate : 0);
+    if (dur && (!meta.duration || isNaN(meta.duration))) {
+        meta.duration = dur;
+        updateTrackDurationInView(path, dur);
+        changed = true;
+    }
+    if (!meta.bitrate && dur > 0 && (meta.audioDataBytes || meta.size)) {
+        meta.bitrate = Math.round(((meta.audioDataBytes || meta.size) * 8) / (dur * 1000));
         if (State.queueIndex !== -1 && State.queue[State.queueIndex] === path) {
+            updateCurrentNowPlayingMetaDisplay();
+        }
+        changed = true;
+    }
+    if (changed) {
+        queueMetaSave(path, { diskDelayMs: 15000 });
+    }
+    return peaks;
+}
+
+async function generateWaveform(file, path) {
+    if (!file || !path) return null;
+    const existing = State.meta[path]?.waveform;
+    if (Array.isArray(existing) && existing.length > 0) {
+        if (State.queueIndex !== -1 && State.queue[State.queueIndex] === path) {
+            drawWaveform(existing);
+        }
+        return existing;
+    }
+
+    if (inFlightWaveformTasks.has(path)) {
+        const peaks = await inFlightWaveformTasks.get(path);
+        if (peaks && State.queueIndex !== -1 && State.queue[State.queueIndex] === path) {
             drawWaveform(peaks);
         }
-        
-        if (State.meta[path]) {
-            State.meta[path].waveform = peaks;
-            const dur = decodedResult.duration || (decodedResult.length && decodedResult.sampleRate ? decodedResult.length / decodedResult.sampleRate : 0);
-            if (dur && (!State.meta[path].duration || isNaN(State.meta[path].duration))) {
-                State.meta[path].duration = dur;
-                updateTrackDurationInView(path, dur);
-            }
-            if (!State.meta[path].bitrate && dur > 0 && (State.meta[path].audioDataBytes || State.meta[path].size)) {
-                State.meta[path].bitrate = Math.round(((State.meta[path].audioDataBytes || State.meta[path].size) * 8) / (dur * 1000));
-                if (State.queueIndex !== -1 && State.queue[State.queueIndex] === path) {
-                    updateCurrentNowPlayingMetaDisplay();
+        return peaks;
+    }
+
+    const task = (async () => {
+        if (!State.audioContext) {
+            State.audioContext = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        if (State.audioContext.state === 'suspended') {
+            try { await State.audioContext.resume(); } catch (e) {}
+        }
+
+        try {
+            const arrayBuffer = await file.arrayBuffer();
+            let decodedResult = null;
+
+            // 1. Try native Web Audio API decodeAudioData
+            try {
+                decodedResult = await State.audioContext.decodeAudioData(arrayBuffer.slice(0));
+            } catch (eNativeDecode) {
+                // 2. Fallback to software decoder for ALAC / lossless M4A
+                try {
+                    const decoded = await decodeAudioFallback(file, path);
+                    decodedResult = decoded.decodedResult;
+                } catch (eDecFallback) {
+                    console.warn("[BasePlayer] Fallback decoder failed for waveform:", eDecFallback);
                 }
             }
-            queueMetaSave(path, { diskDelayMs: 15000 });
+
+            if (!decodedResult) return null;
+
+            const peaks = applyDecodedAudioMetadata(path, decodedResult);
+            if (!peaks || peaks.length === 0) return null;
+
+            // Only draw to canvas if this track is still the current active track
+            if (State.queueIndex !== -1 && State.queue[State.queueIndex] === path) {
+                drawWaveform(peaks);
+            }
+            return peaks;
+        } catch (e) {
+            console.warn("Waveform generation skipped for track", e);
+            return null;
+        } finally {
+            inFlightWaveformTasks.delete(path);
         }
-    } catch (e) {
-        console.warn("Waveform generation skipped for track", e);
+    })();
+
+    inFlightWaveformTasks.set(path, task);
+    return task;
+}
+
+function getWaveformPrewarmCandidates() {
+    const candidates = [];
+    const seen = new Set();
+    const addCandidate = (candidatePath) => {
+        if (!candidatePath || seen.has(candidatePath)) return;
+        seen.add(candidatePath);
+        const m = State.meta[candidatePath];
+        if (!m || (Array.isArray(m.waveform) && m.waveform.length > 0)) return;
+        if (!State.files.has(candidatePath)) return;
+        candidates.push(candidatePath);
+    };
+
+    if (State.queueIndex >= 0 && Array.isArray(State.queue) && State.queue.length > 0) {
+        const limit = Math.min(State.queue.length, State.queueIndex + 9);
+        for (let i = State.queueIndex + 1; i < limit; i++) {
+            addCandidate(State.queue[i]);
+        }
     }
+    if (Array.isArray(State.currentTracks) && State.currentTracks.length > 0 && State.currentTracks.length <= 40) {
+        for (const p of State.currentTracks) {
+            addCandidate(p);
+        }
+    }
+    return candidates;
+}
+
+function scheduleWaveformPrewarm(delayMs = 500) {
+    const myToken = ++waveformPrewarmToken;
+    if (waveformPrewarmTimer) {
+        clearTimeout(waveformPrewarmTimer);
+        waveformPrewarmTimer = null;
+    }
+    waveformPrewarmTimer = setTimeout(async () => {
+        waveformPrewarmTimer = null;
+        if (waveformPrewarmRunning || myToken !== waveformPrewarmToken) return;
+        waveformPrewarmRunning = true;
+        try {
+            while (myToken === waveformPrewarmToken) {
+                const candidates = getWaveformPrewarmCandidates();
+                if (candidates.length === 0) break;
+                const nextPath = candidates[0];
+                const handle = State.files.get(nextPath);
+                if (handle) {
+                    try {
+                        const file = await handle.getFile();
+                        await generateWaveform(file, nextPath);
+                    } catch (e) {}
+                }
+                if (myToken !== waveformPrewarmToken) break;
+                await new Promise(r => setTimeout(r, 300));
+            }
+        } finally {
+            waveformPrewarmRunning = false;
+            if (myToken !== waveformPrewarmToken) {
+                scheduleWaveformPrewarm(250);
+            }
+        }
+    }, delayMs);
+}
+
+function addRoundedWaveformBarPath(ctx, x, y, w, h, radius) {
+    const r = Math.max(0, Math.min(radius, w / 2, h / 2));
+    if (r <= 0) {
+        ctx.rect(x, y, w, h);
+        return;
+    }
+    if (typeof ctx.roundRect === 'function') {
+        ctx.roundRect(x, y, w, h, r);
+        return;
+    }
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+}
+
+function drawWaveformBars(ctx, peaks, count, step, barWidth, height, maxBarHeight, maxX, color) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    for (let i = 0; i < count; i++) {
+        const peak = peaks[i];
+        const h = Math.max(2, Math.min(maxBarHeight, peak * maxBarHeight));
+        const x = i * step;
+        const y = height - h;
+        if (x > maxX) break;
+        addRoundedWaveformBarPath(ctx, x, y, barWidth, h, 2);
+    }
+    ctx.fill();
 }
 
 function drawWaveform(peaks, progressRatio) {
@@ -6787,33 +7098,16 @@ function drawWaveform(peaks, progressRatio) {
     const playedColor = isLight ? '#d32f2f' : '#ff5252';
     const unplayedColor = isLight ? '#cbd5e1' : 'rgba(255, 255, 255, 0.28)';
     
-    // Pass 1: Draw all bars in unplayed light grey
-    ctx.fillStyle = unplayedColor;
-    for (let i = 0; i < count; i++) {
-        const peak = peaks[i];
-        const h = Math.max(2, Math.min(maxBarHeight, peak * maxBarHeight));
-        const x = i * step;
-        const y = height - h;
-        if (x + barWidth > width + 1) break;
-        ctx.fillRect(x, y, barWidth, h);
-    }
+    // Pass 1: Draw all bars in unplayed colour
+    drawWaveformBars(ctx, peaks, count, step, barWidth, height, maxBarHeight, width + 1 - barWidth, unplayedColor);
     
-    // Pass 2: Draw bars behind invisible playhead in purple
+    // Pass 2: Draw bars behind playhead in accent colour
     if (playheadX > 0) {
         ctx.save();
         ctx.beginPath();
         ctx.rect(0, 0, playheadX, height);
         ctx.clip();
-        
-        ctx.fillStyle = playedColor;
-        for (let i = 0; i < count; i++) {
-            const peak = peaks[i];
-            const h = Math.max(2, Math.min(maxBarHeight, peak * maxBarHeight));
-            const x = i * step;
-            const y = height - h;
-            if (x > playheadX) break;
-            ctx.fillRect(x, y, barWidth, h);
-        }
+        drawWaveformBars(ctx, peaks, count, step, barWidth, height, maxBarHeight, playheadX, playedColor);
         ctx.restore();
     }
 }
@@ -6825,8 +7119,8 @@ function updateTrackDurationInView(path, duration) {
     // Update track table row duration cell if present
     if (State.currentTracks && State.currentTracks.includes(path)) {
         const tr = Array.from(DOM.tracksTbody.children).find(r => r.getAttribute('data-path') === path);
-        if (tr && tr.children[4]) {
-            tr.children[4].textContent = formatted;
+        if (tr && tr.children[2]) {
+            tr.children[2].textContent = formatted;
         }
     }
     
@@ -6847,6 +7141,25 @@ function updateTrackDurationInView(path, duration) {
 // ==========================================
 const expandedQueueAlbumKeys = new Set();
 
+function syncPlayerPaneMount() {
+    if (!DOM.playerPane) return;
+    if (window.innerWidth <= 768) {
+        if (DOM.appContainer && DOM.playerPane.parentElement !== DOM.appContainer) {
+            DOM.appContainer.insertBefore(DOM.playerPane, DOM.mobileNav || null);
+        }
+        return;
+    }
+
+    const queueOpen = DOM.queueDrawer && !DOM.queueDrawer.classList.contains('hidden');
+    if (queueOpen) {
+        if (DOM.queueNpShowcase && DOM.playerPane.parentElement !== DOM.queueNpShowcase) {
+            DOM.queueNpShowcase.appendChild(DOM.playerPane);
+        }
+    } else if (DOM.workspaceLeft && DOM.playerPane.parentElement !== DOM.workspaceLeft) {
+        DOM.workspaceLeft.appendChild(DOM.playerPane);
+    }
+}
+
 function toggleQueueDrawer() {
     const isHidden = DOM.queueDrawer.classList.contains('hidden');
     setQueueDrawerOpen(isHidden);
@@ -6856,11 +7169,25 @@ function setQueueDrawerOpen(open) {
     if (open) {
         DOM.queueDrawer.classList.remove('hidden');
         DOM.btnQueue.classList.add('active');
+        DOM.btnQueue.textContent = 'Close Queue';
+        DOM.btnQueue.setAttribute('aria-pressed', 'true');
         renderQueue();
     } else {
         DOM.queueDrawer.classList.add('hidden');
         DOM.btnQueue.classList.remove('active');
+        DOM.btnQueue.textContent = 'Open Queue';
+        DOM.btnQueue.setAttribute('aria-pressed', 'false');
     }
+    syncPlayerPaneMount();
+    requestAnimationFrame(() => {
+        if (State.queueIndex !== -1 && State.queue[State.queueIndex]) {
+            const path = State.queue[State.queueIndex];
+            const meta = State.meta[path];
+            if (meta && meta.waveform && Array.isArray(meta.waveform) && meta.waveform.length > 0) {
+                drawWaveform(meta.waveform);
+            }
+        }
+    });
 }
 
 function buildQueueDisplayEntries(upcoming) {
@@ -7182,16 +7509,17 @@ function createQueueTrackElement(item, options = {}) {
 
 function renderQueue() {
     const total = State.queue.length;
-    DOM.queueCountBadge.textContent = `${total} track${total === 1 ? '' : 's'}`;
+    if (DOM.queueCountBadge) DOM.queueCountBadge.textContent = `${total} track${total === 1 ? '' : 's'}`;
     const npAlbumRun = getNowPlayingAlbumRun();
     
-    // Now Playing Card
+    // Now Playing Card (shown for expandable album runs or empty state; standalone track info lives in #queue-np-showcase)
     if (State.queueIndex >= 0 && State.queueIndex < total) {
         const npPath = State.queue[State.queueIndex];
         const npMeta = State.meta[npPath] || { name: npPath.split('/').pop() };
         const artSrc = getArtworkForTrack(npPath);
 
         if (npAlbumRun) {
+            DOM.queueNowPlaying.classList.remove('hidden');
             const parts = getFolderDisplayParts(npAlbumRun.folderNode);
             const albumArtSrc = getEffectiveNodeArt(npAlbumRun.folderNode) || artSrc;
             const isExpanded = expandedQueueAlbumKeys.has(npAlbumRun.groupKey);
@@ -7254,20 +7582,16 @@ function renderQueue() {
             groupEl.appendChild(childrenEl);
             DOM.queueNowPlaying.appendChild(groupEl);
         } else {
+            DOM.queueNowPlaying.classList.add('hidden');
             DOM.queueNowPlaying.classList.remove('is-album-group');
-            DOM.queueNowPlaying.innerHTML = `
-                <img src="${artSrc || NO_ART_SVG}" alt="">
-                <div class="queue-item-info">
-                    <span class="queue-item-title">${escapeHtml(npMeta.title || npMeta.name)}</span>
-                    <span class="queue-item-artist">${escapeHtml(npMeta.artist || 'Unknown Artist')}</span>
-                </div>
-                <span class="badge" style="color: var(--accent);"><i class="fa-solid fa-volume-high"></i> Playing</span>
-            `;
+            DOM.queueNowPlaying.innerHTML = '';
         }
     } else {
+        DOM.queueNowPlaying.classList.remove('hidden');
         DOM.queueNowPlaying.classList.remove('is-album-group');
         DOM.queueNowPlaying.innerHTML = '<div class="queue-empty-text">Nothing currently playing</div>';
     }
+    syncNowPlayingDisplays();
     
     // Up Next List
     DOM.queueList.innerHTML = '';

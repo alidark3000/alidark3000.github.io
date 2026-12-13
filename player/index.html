@@ -22,184 +22,187 @@
 </head>
 <body>
     <div id="app-container">
-        
-        <!-- Top Section: Explorer and Tracks -->
-        <div id="main-content">
-            <!-- Pane 1: Explorer View (Tree) -->
-            <div id="explorer-pane" class="pane">
-                <div class="app-brand-header">
-                    <div class="app-brand-title-group">
-                        <span class="app-brand-title">Ali Player</span>
-                        <button id="btn-about-modal" class="brand-help-btn" type="button" title="about &amp; how to use" aria-label="about and how to use">
-                            <i class="fa-regular fa-circle-question"></i>
-                        </button>
-                    </div>
-                    <a href="https://alidark.com" class="app-brand-link" target="_blank" rel="noopener">alidark.com</a>
-                </div>
-                <div class="pane-header">
-                    <div>
-                        <h2><i class="fa-solid fa-folder-tree"></i> Library</h2>
-                        <span id="library-folder-name" class="sub-label"></span>
-                    </div>
-                    <div class="explorer-header-actions">
-                        <button id="btn-open-folder" class="btn-primary">Open Folder</button>
-                    </div>
-                </div>
-                <div id="tree-container" class="scrollable">
-                    <div id="tree-root"></div>
-                    <div id="explorer-empty-state" class="empty-state">
-                        <p>No folder selected.</p>
-                        <p>Click "Open Folder" to scan your music directory.</p>
-                        <div id="reopen-card" class="reopen-card hidden">
-                            <p class="reopen-title"><i class="fa-solid fa-clock-rotate-left"></i> Previous Library</p>
-                            <p id="reopen-folder-name" class="reopen-name"></p>
-                            <button id="btn-reopen-folder" class="btn-primary"><i class="fa-solid fa-folder-open"></i> Resume Library</button>
-                        </div>
-                    </div>
-                </div>
-                <button id="btn-toggle-sidebar-covers" class="btn-icon active" type="button" title="Hide sidebar covers" aria-label="Toggle sidebar covers" aria-pressed="true">
-                    <i class="fa-regular fa-image"></i>
-                </button>
-            </div>
-
-            <!-- Pane 2: Tracks View -->
-            <div id="tracks-pane" class="pane">
-                <div class="pane-header">
-                    <div class="tracks-header-main">
-                        <img id="tracks-header-cover" class="tracks-header-cover hidden" src="" alt="Album Art">
-                        <div class="tracks-header-text">
-                            <h2 id="tracks-pane-title"><i class="fa-solid fa-music"></i> Tracks</h2>
-                            <div id="tracks-pane-folder" class="tracks-header-folder hidden"></div>
-                            <div id="tracks-pane-artist" class="tracks-header-artist hidden"></div>
-                            <span id="current-folder-label" class="sub-label"></span>
-                        </div>
-                    </div>
-                    <div class="controls">
-                        <button id="btn-play-all" class="btn-secondary tracks-control-play" type="button" title="Play all" aria-label="Play all" disabled>
-                            <i class="fa-solid fa-play"></i>
-                        </button>
-                        <div class="tracks-controls-sub">
-                            <button id="btn-shuffle-all" class="btn-secondary tracks-control-btn" type="button" title="Shuffle all tracks" aria-label="Shuffle all tracks" disabled>
-                                <i class="fa-solid fa-infinity"></i>
+        <div id="workspace-left">
+            <!-- Top Section: Explorer and Tracks -->
+            <div id="main-content">
+                <!-- Pane 1: Explorer View (Tree) -->
+                <div id="explorer-pane" class="pane">
+                    <div class="app-brand-header">
+                        <div class="app-brand-title-group">
+                            <span class="app-brand-title">Ali Player</span>
+                            <button id="btn-about-modal" class="brand-help-btn" type="button" title="about &amp; how to use" aria-label="about and how to use">
+                                <i class="fa-regular fa-circle-question"></i>
                             </button>
-                            <button id="btn-shuffle-albums" class="btn-secondary tracks-control-btn" type="button" title="Shuffle albums in this directory" aria-label="Shuffle albums in this directory" disabled>
-                                <span class="icon-album-shuffle">
-                                    <i class="fa-solid fa-compact-disc"></i>
-                                    <i class="fa-solid fa-shuffle icon-badge"></i>
-                                </span>
+                        </div>
+                        <div class="app-brand-actions">
+                            <a href="https://alidark.com" class="app-brand-link" target="_blank" rel="noopener">alidark.com</a>
+                            <button id="btn-open-folder" class="btn-icon brand-open-btn" type="button" title="Open Folder" aria-label="Open Folder">
+                                <i class="fa-regular fa-folder-open"></i>
                             </button>
                         </div>
                     </div>
-                </div>
-                <div id="tracks-container" class="scrollable">
-                    <table id="tracks-table">
-                        <thead>
-                            <tr>
-                                <th></th>
-                                <th>Title</th>
-                                <th>Artist</th>
-                                <th>Album</th>
-                                <th>Time</th>
-                                <th>Format</th>
-                            </tr>
-                        </thead>
-                        <tbody id="tracks-tbody">
-                            <!-- Tracks injected here -->
-                        </tbody>
-                    </table>
-                    <div id="tracks-empty-state" class="empty-state">
-                        <p>Select a folder in the Explorer to view tracks.</p>
+                    <div id="tree-container" class="scrollable">
+                        <div id="tree-root"></div>
+                        <div id="explorer-empty-state" class="empty-state">
+                            <p>No folder selected.</p>
+                            <p>Click the folder icon above to scan your music directory.</p>
+                            <div id="reopen-card" class="reopen-card hidden">
+                                <p class="reopen-title"><i class="fa-solid fa-clock-rotate-left"></i> Previous Library</p>
+                                <p id="reopen-folder-name" class="reopen-name"></p>
+                                <button id="btn-reopen-folder" class="btn-primary"><i class="fa-solid fa-folder-open"></i> Resume Library</button>
+                            </div>
+                        </div>
                     </div>
+                    <button id="btn-toggle-sidebar-covers" class="btn-icon active" type="button" title="Hide sidebar covers" aria-label="Toggle sidebar covers" aria-pressed="true">
+                        <i class="fa-regular fa-image"></i>
+                    </button>
                 </div>
-            </div>
 
-            <!-- Pane 3: Queue Drawer (Slide-out) -->
-            <div id="queue-drawer" class="queue-drawer hidden">
-                <div class="queue-header">
-                    <div class="queue-title-group">
-                        <h2><i class="fa-solid fa-list-ol"></i> Play Queue</h2>
-                        <span id="queue-count-badge" class="badge">0 tracks</span>
+                <!-- Pane 2: Tracks View -->
+                <div id="tracks-pane" class="pane">
+                    <div class="pane-header">
+                        <div class="tracks-header-main">
+                            <img id="tracks-header-cover" class="tracks-header-cover hidden" src="" alt="Album Art">
+                            <div class="tracks-header-text">
+                                <h2 id="tracks-pane-title"><i class="fa-solid fa-music"></i> Tracks</h2>
+                                <div id="tracks-pane-folder" class="tracks-header-folder hidden"></div>
+                                <div id="tracks-pane-artist" class="tracks-header-artist hidden"></div>
+                                <span id="current-folder-label" class="sub-label"></span>
+                            </div>
+                        </div>
+                        <div class="controls">
+                            <button id="btn-play-all" class="btn-secondary tracks-control-play" type="button" title="Play all" aria-label="Play all" disabled>
+                                <i class="fa-solid fa-play"></i>
+                            </button>
+                            <div class="tracks-controls-sub">
+                                <button id="btn-shuffle-all" class="btn-secondary tracks-control-btn" type="button" title="Shuffle all tracks" aria-label="Shuffle all tracks" disabled>
+                                    <i class="fa-solid fa-infinity"></i>
+                                </button>
+                                <button id="btn-shuffle-albums" class="btn-secondary tracks-control-btn" type="button" title="Shuffle albums in this directory" aria-label="Shuffle albums in this directory" disabled>
+                                    <span class="icon-album-shuffle">
+                                        <i class="fa-solid fa-compact-disc"></i>
+                                        <i class="fa-solid fa-shuffle icon-badge"></i>
+                                    </span>
+                                </button>
+                            </div>
+                        </div>
                     </div>
-                    <div class="queue-actions">
-                        <button id="btn-shuffle-queue" class="btn-icon" title="Shuffle Upcoming Tracks"><i class="fa-solid fa-shuffle"></i></button>
-                        <button id="btn-clear-queue" class="btn-icon" title="Clear Queue"><i class="fa-solid fa-trash"></i></button>
-                        <button id="btn-close-queue" class="btn-icon" title="Close Queue"><i class="fa-solid fa-xmark"></i></button>
-                    </div>
-                </div>
-                <div class="queue-content scrollable">
-                    <div class="queue-section-title">Now Playing</div>
-                    <div id="queue-now-playing" class="queue-np-card">
-                        <div class="queue-empty-text">Nothing playing</div>
-                    </div>
-                    <div class="queue-section-title">Up Next</div>
-                    <div id="queue-list" class="queue-list">
-                        <div class="queue-empty-text">Queue is empty</div>
+                    <div id="tracks-container" class="scrollable">
+                        <table id="tracks-table">
+                            <tbody id="tracks-tbody">
+                                <!-- Tracks injected here -->
+                            </tbody>
+                        </table>
+                        <div id="tracks-empty-state" class="empty-state">
+                            <p>Select a folder in the Explorer to view tracks.</p>
+                        </div>
                     </div>
                 </div>
             </div>
         </div>
 
-        <!-- Pane 3: Now Playing / Player View -->
-        <div id="player-pane">
-            <div class="player-info">
-                <div class="album-art">
-                    <img id="np-art" src="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' fill='%23333'/><text x='50' y='50' fill='%23666' font-family='sans-serif' font-size='14' text-anchor='middle' dominant-baseline='middle'>No Art</text></svg>" alt="Album Art">
-                </div>
-                <div class="track-details">
+        <!-- Pane 4: Queue Drawer (1/3 Right Sidebar with Art, Player Bar & Queue) -->
+        <div id="queue-drawer" class="queue-drawer">
+            <div id="queue-np-showcase" class="queue-np-showcase">
+                <div id="queue-np-details" class="queue-np-details hidden">
                     <div class="np-title-row">
-                        <div id="np-title" class="marquee">No Track Selected</div>
-                        <button id="btn-jump-to-album" class="np-jump-link hidden" type="button" data-tooltip="Jump to album" aria-label="Jump to album">
+                        <div id="queue-np-title" class="queue-np-title">No Track Selected</div>
+                        <button id="btn-queue-meta-info" class="np-info-btn" type="button" data-tooltip="Track info" aria-label="Toggle track info" aria-expanded="false">
+                            <i class="fa-solid fa-info"></i>
+                        </button>
+                        <button id="btn-queue-jump-to-album" class="np-jump-link hidden" type="button" data-tooltip="Jump to album" aria-label="Jump to album">
                             <i class="fa-solid fa-arrow-up-right-from-square"></i>
                         </button>
                     </div>
-                    <div id="np-path"></div>
-                    <div id="np-artist"></div>
-                    <div id="np-meta"></div> <!-- Format, Bitrate, Size -->
-                </div>
-            </div>
-            
-            <div class="player-controls-container">
-                <div class="player-controls">
-                    <button id="btn-prev" class="control-btn" disabled><i class="fa-solid fa-backward-step"></i></button>
-                    <button id="btn-play-pause" class="control-btn play-btn" disabled><i class="fa-solid fa-play"></i></button>
-                    <button id="btn-next" class="control-btn" disabled><i class="fa-solid fa-forward-step"></i></button>
-                </div>
-                <div class="scrubber-container">
-                    <span id="time-current">0:00</span>
-                    <div id="waveform-container">
-                        <canvas id="waveform-canvas"></canvas>
-                        <div id="scrubber-progress"></div>
-                        <input type="range" id="seek-slider" min="0" max="100" value="0" step="0.1" disabled>
+                    <div id="queue-np-meta-panel" class="queue-np-meta-panel">
+                        <div class="queue-np-meta-panel-inner">
+                            <div id="queue-np-path" class="queue-np-path"></div>
+                            <div id="queue-np-artist" class="queue-np-artist"></div>
+                            <div id="queue-np-meta" class="queue-np-meta"></div>
+                        </div>
                     </div>
-                    <span id="time-total">0:00</span>
                 </div>
-            </div>
-
-            <div class="player-extras">
-                <button id="btn-queue" class="control-btn" title="View Queue"><i class="fa-solid fa-list"></i></button>
-                <div class="volume-control">
-                    <i class="fa-solid fa-volume-high"></i>
-                    <input type="range" id="volume-slider" min="0" max="1" step="0.01" value="1">
-                </div>
-            </div>
-
-            <!-- Mobile Combined View: Upcoming Queue Section -->
-            <div id="mobile-combined-queue" class="mobile-combined-queue">
-                <div class="mobile-queue-header">
-                    <div class="queue-title-group">
-                        <h3><i class="fa-solid fa-list-ol"></i> Up Next in Queue</h3>
-                        <span id="mobile-queue-badge" class="badge">0 tracks</span>
+                <img id="queue-np-art" class="queue-np-cover hidden" src="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' fill='%23333'/><text x='50' y='50' fill='%23666' font-family='sans-serif' font-size='14' text-anchor='middle' dominant-baseline='middle'>No Art</text></svg>" alt="Album Art">
+                <!-- Pane 3: Now Playing / Player Bar -->
+                <div id="player-pane">
+                    <div class="player-spacer"></div>
+                    <div class="player-info">
+                        <div class="album-art">
+                            <img id="np-art" src="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' fill='%23333'/><text x='50' y='50' fill='%23666' font-family='sans-serif' font-size='14' text-anchor='middle' dominant-baseline='middle'>No Art</text></svg>" alt="Album Art">
+                        </div>
+                        <div class="track-details">
+                            <div class="np-title-row">
+                                <div id="np-title" class="marquee">No Track Selected</div>
+                                <button id="btn-jump-to-album" class="np-jump-link hidden" type="button" data-tooltip="Jump to album" aria-label="Jump to album">
+                                    <i class="fa-solid fa-arrow-up-right-from-square"></i>
+                                </button>
+                            </div>
+                            <div id="np-path"></div>
+                            <div id="np-artist"></div>
+                            <div id="np-meta"></div> <!-- Format, Bitrate, Size -->
+                        </div>
                     </div>
+
+                    <div class="player-controls-container">
+                        <div class="player-controls">
+                            <button id="btn-prev" class="control-btn" disabled><i class="fa-solid fa-backward-step"></i></button>
+                            <button id="btn-play-pause" class="control-btn play-btn" disabled><i class="fa-solid fa-play"></i></button>
+                            <button id="btn-next" class="control-btn" disabled><i class="fa-solid fa-forward-step"></i></button>
+                        </div>
+                        <div class="scrubber-container">
+                            <span id="time-current">0:00</span>
+                            <div id="waveform-container">
+                                <canvas id="waveform-canvas"></canvas>
+                                <div id="scrubber-progress"></div>
+                                <input type="range" id="seek-slider" min="0" max="100" value="0" step="0.1" disabled>
+                            </div>
+                            <span id="time-total">0:00</span>
+                        </div>
+                    </div>
+
+                    <div class="player-extras">
+                        <div class="volume-control">
+                            <i class="fa-solid fa-volume-high"></i>
+                            <input type="range" id="volume-slider" min="0" max="1" step="0.01" value="1">
+                        </div>
+                    </div>
+
+                    <!-- Mobile Combined View: Upcoming Queue Section -->
+                    <div id="mobile-combined-queue" class="mobile-combined-queue">
+                        <div class="mobile-queue-header">
+                            <div class="queue-title-group">
+                                <h3><i class="fa-solid fa-list-ol"></i> Up Next in Queue</h3>
+                                <span id="mobile-queue-badge" class="badge">0 tracks</span>
+                            </div>
+                            <div class="queue-actions">
+                                <button id="btn-mobile-shuffle-queue" class="btn-icon" title="Shuffle Upcoming"><i class="fa-solid fa-shuffle"></i></button>
+                                <button id="btn-mobile-clear-queue" class="btn-icon" title="Clear Queue"><i class="fa-solid fa-trash"></i></button>
+                            </div>
+                        </div>
+                        <div id="mobile-queue-list" class="queue-list">
+                            <div class="queue-empty-text">Queue is empty</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="queue-content scrollable">
+                <div id="queue-now-playing" class="queue-np-card">
+                    <div class="queue-empty-text">Nothing playing</div>
+                </div>
+                <div class="queue-section-header">
+                    <div class="queue-section-title">Up Next</div>
                     <div class="queue-actions">
-                        <button id="btn-mobile-shuffle-queue" class="btn-icon" title="Shuffle Upcoming"><i class="fa-solid fa-shuffle"></i></button>
-                        <button id="btn-mobile-clear-queue" class="btn-icon" title="Clear Queue"><i class="fa-solid fa-trash"></i></button>
+                        <button id="btn-shuffle-queue" class="btn-icon btn-icon-sm" title="Shuffle Upcoming Tracks"><i class="fa-solid fa-shuffle"></i></button>
+                        <button id="btn-clear-queue" class="btn-icon btn-icon-sm" title="Clear Queue"><i class="fa-solid fa-trash"></i></button>
                     </div>
                 </div>
-                <div id="mobile-queue-list" class="queue-list">
+                <div id="queue-list" class="queue-list">
                     <div class="queue-empty-text">Queue is empty</div>
                 </div>
             </div>
         </div>
+
+        <button id="btn-queue" class="player-toggle-pill" type="button" aria-pressed="true">Close Queue</button>
         
         <!-- Mobile / Tablet Bottom Navigation Bar (Library, Tracks, Now Playing) -->
         <nav id="mobile-nav" class="mobile-nav">
