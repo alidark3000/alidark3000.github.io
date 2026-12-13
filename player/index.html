@@ -2,9 +2,15 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Ali Player</title>
     <link rel="icon" type="image/svg+xml" href="../favicon.svg">
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="apple-touch-icon" href="icon-180.png">
+    <meta name="theme-color" content="#141414" media="(prefers-color-scheme: dark)">
+    <meta name="theme-color" content="#f7f7f9" media="(prefers-color-scheme: light)">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <link rel="stylesheet" href="style.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <!-- jsmediatags for client-side ID3 reading -->
@@ -22,6 +28,7 @@
 </head>
 <body>
     <div id="app-container">
+        <div id="pwa-titlebar-drag" aria-hidden="true"></div>
         <div id="workspace-left">
             <!-- Top Section: Explorer and Tracks -->
             <div id="main-content">
@@ -224,6 +231,10 @@
             </div>
         </div>
 
+        <button id="btn-fullscreen" class="btn-icon" type="button" title="Enter fullscreen" aria-label="Toggle fullscreen" aria-pressed="false">
+            <i class="fa-solid fa-expand"></i>
+        </button>
+
         <button id="btn-queue" class="player-toggle-pill" type="button" aria-pressed="true">Close Queue</button>
         
         <!-- Mobile / Tablet Bottom Navigation Bar (Library, Tracks, Now Playing) -->
@@ -255,6 +266,10 @@
                 <i class="fa-solid fa-shuffle"></i>
                 <span>Shuffle Play</span>
             </div>
+            <div class="context-menu-item hidden" id="cm-item-shuffle-albums" data-action="shuffle-albums">
+                <i class="fa-solid fa-compact-disc"></i>
+                <span>Shuffle Albums</span>
+            </div>
             <div class="context-menu-item" data-action="play-next">
                 <i class="fa-solid fa-angles-right"></i>
                 <span>Play Next</span>
@@ -283,6 +298,10 @@
             <div class="context-menu-item hidden" id="cm-item-use-local-meta" data-action="use-local-meta">
                 <i class="fa-solid fa-file-audio"></i>
                 <span>Use Local Meta Data</span>
+            </div>
+            <div class="context-menu-item hidden" id="cm-item-copy-path" data-action="copy-path">
+                <i class="fa-solid fa-copy"></i>
+                <span>Copy Path</span>
             </div>
             <div class="context-menu-divider hidden" id="cm-divider-remove"></div>
             <div class="context-menu-item danger hidden" id="cm-item-remove" data-action="remove-queue">
@@ -328,7 +347,7 @@
                     </p>
                 </div>
                 <div class="modal-footer">
-                    <span>made by ali dark &middot; <span id="about-modal-version" class="modal-version">v1.0.2</span></span>
+                    <span>made by ali dark &middot; <span id="about-modal-version" class="modal-version">v1.0.3</span></span>
                     <div class="modal-footer-links">
                         <a href="https://alidark.com" target="_blank" rel="noopener">alidark.com</a>
                         <span>&middot;</span>

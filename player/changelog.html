@@ -201,7 +201,7 @@
                 </div>
                 <h1>ali player &bull; changelog</h1>
             </div>
-            <p class="header-sub">local music player release history &bull; current version <strong>v1.0.2</strong></p>
+            <p class="header-sub">local music player release history &bull; current version <strong>v1.0.3</strong></p>
         </div>
         <div class="header-actions">
             <a class="btn-back" href="index.html">
@@ -215,8 +215,26 @@
             <div class="release-dot"></div>
             <div class="release-meta">
                 <div class="release-title">
-                    <h2>v1.0.2</h2>
+                    <h2>v1.0.3</h2>
                     <span class="tag-latest">Latest</span>
+                </div>
+                <span class="release-date">2026-12-13</span>
+            </div>
+            <div class="release-card">
+                <ul>
+                    <li><strong>Installable Desktop PWA &amp; Window Controls Overlay:</strong> Added <code>manifest.webmanifest</code> with <code>window-controls-overlay</code> (<code>display_override</code>), offline-shell <code>sw.js</code>, and app icons (<code>icon-180.png</code>, <code>icon-192.png</code>, <code>icon-512.png</code>), plus a draggable title-bar region (<code>#pwa-titlebar-drag</code>) and <code>env(titlebar-area-*)</code> positioning so the installed desktop app paints into the windowed title bar while keeping corner buttons clear of OS window controls.</li>
+                    <li><strong>Top-Left Fullscreen Mode Toggle:</strong> Added a fullscreen toggle icon button (<code>#btn-fullscreen</code>) anchored at top-left (<code>10px</code>, <code>10px</code>) using the Fullscreen API with live expand/compress icon syncing.</li>
+                    <li><strong>Automatic Live Disk Library Sync:</strong> External filesystem changes inside the open library folder (adding, deleting, renaming, moving, or modifying audio files, folders, and cover images on disk) now sync automatically into the sidebar, tracklist, artwork, metadata, and queue without reloading the page&mdash;via <code>FileSystemObserver</code> when supported alongside window focus/visibility and lightweight periodic fallback checks, suppressing internal <code>baseplayer_meta.json</code>/swap writes and preserving active playback, scroll, and expanded folders.</li>
+                    <li><strong>Closest-Parent Folder Artwork Fallback:</strong> Child folders without local, embedded, or online artwork now inherit artwork dynamically from the closest parent folder with its own direct artwork across the sidebar, tracks header, album dividers, queue, and Now Playing (without borrowing sibling folder covers or preventing remote lookups), and automatically refresh descendant artwork when a parent folder&rsquo;s cover is added, changed, or undone.</li>
+                </ul>
+            </div>
+        </section>
+
+        <section class="release">
+            <div class="release-dot"></div>
+            <div class="release-meta">
+                <div class="release-title">
+                    <h2>v1.0.2</h2>
                 </div>
                 <span class="release-date">2026-12-12</span>
             </div>
@@ -233,10 +251,11 @@
                     <li><strong>Now Playing Jump-to-Album Icon:</strong> Displays a compact icon button with a <code>Jump to album</code> tooltip next to the Now Playing track title whenever the playing track&rsquo;s album is not currently selected in the tracklist view, jumping to and selecting that album on click.</li>
                     <li><strong>Desktop Queue Panel (1/3 Width, Default Open &ge; 1200px &amp; Docked Player Toggle):</strong> Opens the Play Queue &amp; Player column by default at <code>1/3</code> width when the viewport is at least <code>1200px</code>, keeps a permanent <code>Open Queue</code> / <code>Close Queue</code> toggle button docked at top-right (<code>10px</code>, <code>10px</code>), and relocates <code>#player-pane</code> cleanly between the bottom of the workspace when closed (showing the <code>44&times;44</code> cover art, title, and artist alongside transport controls and scrubber), the Queue column when open, and mobile mode via <code>syncPlayerPaneMount</code>.</li>
                     <li><strong>Undo &amp; Redo (<code>Cmd/Ctrl+Z</code>, <code>Cmd/Ctrl+Shift+Z</code> / <code>Ctrl+Y</code>):</strong> Added a 40-step Undo/Redo stack across queue edits, folder/album artwork drops (restoring archived <code>old.*</code> covers on disk), bulk metadata edits, rescans, local metadata toggles, album/folder/track renames, and drag-and-drop moves.</li>
-                    <li><strong>Tracks Header Play, Shuffle &amp; Shuffle-Albums Controls:</strong> Replaced <code>Play All</code> with a right-aligned stacked icon group: Play on top, with Shuffle Tracks (<code>&infin;</code>) and Shuffle Albums underneath to queue albums in the current directory in a random order while preserving each album&rsquo;s track order.</li>
+                    <li><strong>Tracks Header &amp; Directory Context Menu Play, Shuffle &amp; Shuffle-Albums Controls:</strong> Replaced <code>Play All</code> with a right-aligned stacked icon group: Play on top, with Shuffle Tracks (<code>&infin;</code>) and Shuffle Albums underneath to queue albums in the current directory in a random order while preserving each album&rsquo;s track order, plus <strong>Shuffle Albums</strong> in directory context menus for folders containing child folders.</li>
                     <li><strong>Collapsible Album Grouping in Queue:</strong> Groups upcoming full albums&mdash;and the currently playing album in the top <strong>Now Playing</strong> card&mdash;into a single album row with a 20% larger cover (<code>41&times;41px</code>) and album title that smoothly expands with real layout shifting when clicked and collapses automatically when clicked out of.</li>
                     <li><strong>One-Third Queue Panel, Uncropped 300px Artwork, Integrated Player Bar &amp; Minimal Sidebar/Tracklist:</strong> Widened the Play Queue drawer to <code>1/3</code> width, removed the top <code>.queue-header</code> bar and horizontal borders in the Queue view, placed the centered track title, red <code>i</code> info toggle button, and jump-to-album icon at the top above the uncropped <code>300px</code> artwork (revealing centered path, artist, and audio details), placed centered play controls and volume right underneath the artwork above the full-width scrubbing bar (<code>#player-pane</code>, <code>2px</code> rounded waveform bars, remounting cleanly for mobile via <code>syncPlayerPaneMount</code>) matched the <code>60px</code> outer padding across the Queue column with <code>28px</code> top and <code>30px</code> bottom padding on the scrubber so it stays clear of controls above and scrolled queue items below, removed the Library header in favor of a top-row open-folder icon (opening the picker directly when empty, or a dropdown with <code>Open New Folder</code> and <code>Unload Folder</code> when loaded) plus a centered <code>Open Library</code> hero button and safety disclaimer (linking to <code>PLAYER.md</code>) in the empty tracklist when no library is loaded, and removed the <code>Album</code>/<code>Artist</code> columns and table headers from the tracklist while styling track numbers, time, and format values uniformly (<code>0.78rem</code>, muted color, <code>50%</code> opacity) and blending track row backgrounds closer to the tracklist surface.</li>
-                    <li><strong>Drag-and-Drop Queue Reordering:</strong> Drag individual tracks or collapsed album groups in the Play Queue to reorder upcoming playback with live insertion lines and Undo/Redo support.</li>
+                    <li><strong>Live Real-Time Queue Reordering &amp; Smooth FLIP Transitions:</strong> Dragging an individual track or album group in the Play Queue now moves the actual item up and down the list in real time while surrounding items smoothly shuffle out of the way (with edge auto-scroll, smooth FLIP animations across drags, shuffles, insertions, removals, and Undo/Redo, and single-step Undo on release).</li>
+                    <li><strong>Copy Path Context Menu Action:</strong> Added <strong>Copy Path</strong> to context menus on tracks, directories, albums, and queue items, copying the item&rsquo;s library path to the clipboard with a toast confirmation.</li>
                     <li><strong>Same-Folder Artwork Fallback &amp; Error Recovery:</strong> Tracks without artwork (or whose cached artwork URL fails) automatically fall back to any valid folder cover or sibling track artwork in the same folder across Now Playing and Queue displays, including live updates as sibling track tags finish parsing.</li>
                     <li><strong>Background Waveform Pre-Warming &amp; Instant Cached Render:</strong> Draws cached waveforms immediately before playback starts, deduplicates concurrent waveform decoding, and quietly pre-generates and caches waveforms in the background across all audio formats for upcoming queue tracks and open album views.</li>
                 </ul>

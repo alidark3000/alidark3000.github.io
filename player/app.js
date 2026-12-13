@@ -1,5 +1,5 @@
 // Ali Player - Core Logic
-const APP_VERSION = 'v1.0.2';
+const APP_VERSION = 'v1.0.3';
 
 const AUDIO_EXTS = ['.mp3', '.m4a', '.m4v', '.alac', '.flac', '.wav', '.ogg', '.aac', '.opus', '.caf'];
 const IMAGE_EXTS = ['.jpg', '.jpeg', '.png', '.webp'];
@@ -190,7 +190,9 @@ async function applyQueueSnapshot(targetQueue, targetIndex) {
 
     updateNowPlayingJumpToAlbum();
     syncNowPlayingDisplays();
-    renderQueue();
+    animateQueueListFLIP(() => {
+        renderQueue();
+    });
     renderTracks(State.currentTracks);
 }
 
@@ -216,6 +218,7 @@ const DOM = {
     appContainer: document.getElementById('app-container'),
     workspaceLeft: document.getElementById('workspace-left'),
     explorerPane: document.getElementById('explorer-pane'),
+    btnFullscreen: document.getElementById('btn-fullscreen'),
     btnToggleSidebarCovers: document.getElementById('btn-toggle-sidebar-covers'),
     btnOpen: document.getElementById('btn-open-folder'),
     openFolderDropdown: document.getElementById('open-folder-dropdown'),
@@ -263,12 +266,14 @@ const DOM = {
     
     // Context Menu
     contextMenu: document.getElementById('context-menu'),
+    cmItemShuffleAlbums: document.getElementById('cm-item-shuffle-albums'),
     cmDividerRename: document.getElementById('cm-divider-rename'),
     cmItemRename: document.getElementById('cm-item-rename'),
     cmItemEditMeta: document.getElementById('cm-item-edit-meta'),
     cmItemUploadFolderImage: document.getElementById('cm-item-upload-folder-image'),
     cmItemRescanMeta: document.getElementById('cm-item-rescan-meta'),
     cmItemUseLocalMeta: document.getElementById('cm-item-use-local-meta'),
+    cmItemCopyPath: document.getElementById('cm-item-copy-path'),
     cmDividerRemove: document.getElementById('cm-divider-remove'),
     cmItemRemove: document.getElementById('cm-item-remove'),
     folderImageInput: document.getElementById('folder-image-input'),
@@ -580,6 +585,7 @@ async function saveFolderMetaFile(force = false) {
     }
 
     isWritingFolderMeta = true;
+    suppressExternalDiskSync(2000);
     try {
         const perm = await State.dirHandle.queryPermission({ mode: 'readwrite' });
         if (perm !== 'granted') return;
@@ -617,6 +623,7 @@ async function saveFolderMetaFile(force = false) {
         console.warn('Could not write metadata file to disk:', e);
     } finally {
         isWritingFolderMeta = false;
+        suppressExternalDiskSync(1500);
         if (hasPendingFolderMetaWrite) {
             hasPendingFolderMetaWrite = false;
             await saveFolderMetaFile();
@@ -1030,6 +1037,55 @@ document.addEventListener('DOMContentLoaded', async () => {
             localStorage.setItem('baseplayer_show_sidebar_covers', nextShow ? 'true' : 'false');
         });
     }
+
+    const getFullscreenElement = () => document.fullscreenElement || document.webkitFullscreenElement || null;
+    const isFullscreenSupported = () => Boolean(
+        document.fullscreenEnabled ||
+        document.webkitFullscreenEnabled ||
+        document.documentElement.requestFullscreen ||
+        document.documentElement.webkitRequestFullscreen
+    );
+    const syncFullscreenButton = () => {
+        if (!DOM.btnFullscreen) return;
+        const isFs = Boolean(getFullscreenElement());
+        DOM.btnFullscreen.classList.toggle('active', isFs);
+        DOM.btnFullscreen.setAttribute('aria-pressed', isFs ? 'true' : 'false');
+        DOM.btnFullscreen.title = isFs ? 'Exit fullscreen' : 'Enter fullscreen';
+        const icon = DOM.btnFullscreen.querySelector('i');
+        if (icon) {
+            icon.className = isFs ? 'fa-solid fa-compress' : 'fa-solid fa-expand';
+        }
+    };
+    if (DOM.btnFullscreen) {
+        if (!isFullscreenSupported()) {
+            DOM.btnFullscreen.classList.add('hidden');
+        } else {
+            syncFullscreenButton();
+            DOM.btnFullscreen.addEventListener('click', async () => {
+                try {
+                    if (getFullscreenElement()) {
+                        if (document.exitFullscreen) {
+                            await document.exitFullscreen();
+                        } else if (document.webkitExitFullscreen) {
+                            document.webkitExitFullscreen();
+                        }
+                    } else {
+                        const target = document.documentElement;
+                        if (target.requestFullscreen) {
+                            await target.requestFullscreen({ navigationUI: 'hide' });
+                        } else if (target.webkitRequestFullscreen) {
+                            target.webkitRequestFullscreen();
+                        }
+                    }
+                } catch (err) {
+                    console.warn('Could not toggle fullscreen:', err);
+                    showNotification('Could not toggle fullscreen mode.', true);
+                }
+            });
+            document.addEventListener('fullscreenchange', syncFullscreenButton);
+            document.addEventListener('webkitfullscreenchange', syncFullscreenButton);
+        }
+    }
     
     // Player Events
     DOM.btnPlayPause.addEventListener('click', togglePlay);
@@ -1261,6 +1317,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.addEventListener('visibilitychange', () => {
         if (document.hidden && folderMetaDiskDirty) {
             flushDiskMetaSaves();
+        } else if (!document.hidden && State.dirHandle) {
+            scheduleDiskLibrarySync({ delayMs: 250, checkImageMtimes: true });
+        }
+    });
+    window.addEventListener('focus', () => {
+        if (State.dirHandle) {
+            scheduleDiskLibrarySync({ delayMs: 250, checkImageMtimes: true });
         }
     });
     window.addEventListener('pagehide', () => {
@@ -1341,6 +1404,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     await checkLastOpenedFolder();
     syncEmptyLibraryState();
     updateFolderDropdownState();
+
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+        navigator.serviceWorker.register('./sw.js').catch((err) => {
+            console.warn('[AliPlayer] Service worker registration failed:', err);
+        });
+    }
 });
 
 // Mobile View Controller (Library, Tracks, Now Playing)
@@ -1433,6 +1502,7 @@ function revokeTreeArtUrls(node) {
 
 async function unloadLibraryFolder() {
     clearPendingGestureResume();
+    stopDiskLibraryWatcher();
     librarySessionId++;
     waveformPrewarmToken++;
     if (waveformPrewarmTimer) {
@@ -1559,7 +1629,7 @@ async function checkLastOpenedFolder() {
         const triggerReopen = async (e) => {
             if (resuming) return;
             if (e && e.target) {
-                if (e.target.closest('#btn-open-folder') || e.target.closest('#open-folder-dropdown') || e.target.closest('#tracks-intro-pane') || e.target.closest('#btn-tracks-open-library') || e.target.closest('#btn-about-modal') || e.target.closest('#about-modal')) {
+                if (e.target.closest('#btn-open-folder') || e.target.closest('#open-folder-dropdown') || e.target.closest('#tracks-intro-pane') || e.target.closest('#btn-tracks-open-library') || e.target.closest('#btn-about-modal') || e.target.closest('#about-modal') || e.target.closest('#btn-fullscreen')) {
                     return;
                 }
             }
@@ -1661,6 +1731,7 @@ async function handleOpenFolder() {
 }
 
 async function loadLibrary(dirHandle) {
+    stopDiskLibraryWatcher();
     const sessionId = ++librarySessionId;
     void sessionId;
     undoStack = [];
@@ -1743,9 +1814,10 @@ async function loadLibrary(dirHandle) {
     renderTree();
     autoSelectInitialFolder();
     processMetadataQueue();
+    startDiskLibraryWatcher(dirHandle);
 }
 
-async function walkDirectory(dirHandle, treeNode, currentPath, cleanupStats = null) {
+async function walkDirectory(dirHandle, treeNode, currentPath, cleanupStats = null, targetFiles = State.files, targetMeta = State.meta, folderMap = null) {
     const entries = [];
     for await (const entry of dirHandle.values()) {
         entries.push(entry);
@@ -1773,13 +1845,14 @@ async function walkDirectory(dirHandle, treeNode, currentPath, cleanupStats = nu
         }
         
         if (entry.kind === 'file') {
-            const ext = entry.name.toLowerCase().substring(entry.name.lastIndexOf('.'));
+            const dotIdx = entry.name.lastIndexOf('.');
+            const ext = dotIdx !== -1 ? entry.name.toLowerCase().substring(dotIdx) : '';
             if (AUDIO_EXTS.includes(ext)) {
-                State.files.set(entryPath, entry);
+                targetFiles.set(entryPath, entry);
                 treeNode.files.push(entryPath);
                 
-                if (!State.meta[entryPath]) {
-                    State.meta[entryPath] = { path: entryPath, name: entry.name, ext, size: 0, enriched: false };
+                if (targetMeta && !targetMeta[entryPath]) {
+                    targetMeta[entryPath] = { path: entryPath, name: entry.name, ext, size: 0, enriched: false };
                 }
             } else if (IMAGE_EXTS.includes(ext)) {
                 treeNode.images.push(entry);
@@ -1787,7 +1860,8 @@ async function walkDirectory(dirHandle, treeNode, currentPath, cleanupStats = nu
         } else if (entry.kind === 'directory') {
             const childNode = { name: entry.name, path: entryPath, children: {}, files: [], images: [], artUrl: null, handle: entry };
             treeNode.children[entry.name] = childNode;
-            await walkDirectory(entry, childNode, entryPath, cleanupStats);
+            if (folderMap) folderMap.set(entryPath, childNode);
+            await walkDirectory(entry, childNode, entryPath, cleanupStats, targetFiles, targetMeta, folderMap);
         }
     }
 }
@@ -1804,8 +1878,8 @@ function pickPreferredLocalImage(images, ignoreOld = false) {
         || pool[0];
 }
 
-// Find local album cover image in folder (prefer explicit cover.*, then standard art names, ignoring old.*)
-async function resolveFolderLocalArt(node) {
+async function resolveSingleFolderLocalArt(node) {
+    if (!node) return;
     if (node.images && node.images.length > 0) {
         const bestImage = pickPreferredLocalImage(node.images);
         if (bestImage) {
@@ -1817,8 +1891,12 @@ async function resolveFolderLocalArt(node) {
             }
         }
     }
-    
-    for (const key in node.children) {
+}
+
+// Find local album cover image in folder (prefer explicit cover.*, then standard art names, ignoring old.*)
+async function resolveFolderLocalArt(node) {
+    await resolveSingleFolderLocalArt(node);
+    for (const key in (node.children || {})) {
         await resolveFolderLocalArt(node.children[key]);
     }
 }
@@ -1852,6 +1930,7 @@ async function parseLocalTrackTags(path, handle, meta, force = false) {
     if (!meta.size || force) {
         try {
             const file = await handle.getFile();
+            lastKnownTrackSignatures.set(path, `${file.size}:${file.lastModified}`);
             if (meta.size !== file.size) {
                 meta.size = file.size;
                 changed = true;
@@ -1964,8 +2043,8 @@ async function parseLocalTrackTags(path, handle, meta, force = false) {
     }
 
     if (!isValidArtworkUrl(meta.artworkUrl)) {
-        const folderNode = findNodeByPath(State.tree, path.includes('/') ? path.substring(0, path.lastIndexOf('/')) : '');
-        const folderArt = folderNode ? getEffectiveNodeArt(folderNode) : null;
+        const folderNode = findNodeByPath(State.tree, getParentPath(path));
+        const folderArt = folderNode ? getDirectNodeArt(folderNode) : null;
         if (isValidArtworkUrl(folderArt)) {
             meta.artworkUrl = folderArt;
         }
@@ -3592,6 +3671,7 @@ async function scrubOpenSourceArtwork(title, artist, album, folderName) {
 // Cache artwork directly in the album's folder as cover.jpg on disk
 async function cacheArtworkInAlbumFolder(folderNode, imageUrl) {
     if (!folderNode || !folderNode.handle || !imageUrl) return null;
+    suppressExternalDiskSync(2000);
     try {
         const res = await fetch(imageUrl);
         if (!res.ok) return null;
@@ -3601,11 +3681,13 @@ async function cacheArtworkInAlbumFolder(folderNode, imageUrl) {
         const writable = await coverHandle.createWritable();
         await writable.write(blob);
         await writable.close();
+        suppressExternalDiskSync(2000);
         
         const localBlobUrl = URL.createObjectURL(blob);
         folderNode.artUrl = localBlobUrl;
         if (!folderNode.images) folderNode.images = [];
-        folderNode.images.unshift(coverHandle);
+        folderNode.images = [coverHandle, ...folderNode.images.filter(img => img.name.toLowerCase() !== 'cover.jpg')];
+        lastKnownImageSignatures.set(folderNode.path || '', await computeNodeImageSignature(folderNode, true));
         
         console.log(`[AliPlayer] Successfully cached cover.jpg in album folder: ${folderNode.name}`);
         return localBlobUrl;
@@ -3623,7 +3705,7 @@ const GENRE_CATEGORY_FOLDERS = new Set([
 ]);
 
 // Batch resolve and cache artwork for all album folders missing art
-async function resolveMissingFolderArtwork(rootNode = State.tree, forceRefresh = false) {
+async function resolveMissingFolderArtwork(rootNode = State.tree, forceRefresh = false, includeChildren = true) {
     const sessionId = librarySessionId;
     const foldersToProcess = [];
     function collectFolders(node) {
@@ -3631,6 +3713,7 @@ async function resolveMissingFolderArtwork(rootNode = State.tree, forceRefresh =
         if (node.files && node.files.length > 0) {
             foldersToProcess.push(node);
         }
+        if (!includeChildren) return;
         for (const k in node.children) {
             collectFolders(node.children[k]);
         }
@@ -3772,9 +3855,9 @@ async function resolveMissingFolderArtwork(rootNode = State.tree, forceRefresh =
                     await cacheArtworkInAlbumFolder(folder, artUrl);
                 }
                 
-                // 2. Set folder.artUrl so tree thumbnail updates
+                // 2. Set folder.artUrl so tree thumbnail (and any inheriting child folders) updates
                 if (!folder.artUrl || (forceRefresh && hasMissingMeta)) folder.artUrl = artUrl;
-                updateTreeNodeArt(folder);
+                updateSubtreeArt(folder);
 
                 // 3. Propagate persistent HTTPS artworkUrl to all tracks in this folder
                 for (const f of folder.files) {
@@ -3785,12 +3868,18 @@ async function resolveMissingFolderArtwork(rootNode = State.tree, forceRefresh =
                     }
                 }
 
-                // If currently playing track is in this folder, update now playing immediately
-                if (State.queueIndex !== -1 && folder.files.includes(State.queue[State.queueIndex])) {
-                    DOM.npArt.src = artUrl;
-                    syncNowPlayingDisplays();
-                    const curMeta = State.meta[State.queue[State.queueIndex]];
-                    if (curMeta) updateMediaSession(curMeta, artUrl);
+                // If currently playing track is in this folder (or a descendant inheriting from it), update now playing immediately
+                if (State.queueIndex !== -1 && State.queue[State.queueIndex]) {
+                    const curPath = State.queue[State.queueIndex];
+                    if (folder.files.includes(curPath) || !folder.path || curPath.startsWith(folder.path + '/')) {
+                        const resolvedCurArt = getArtworkForTrack(curPath);
+                        if (isValidArtworkUrl(resolvedCurArt)) {
+                            DOM.npArt.src = resolvedCurArt;
+                            syncNowPlayingDisplays();
+                            const curMeta = State.meta[curPath];
+                            if (curMeta) updateMediaSession(curMeta, resolvedCurArt);
+                        }
+                    }
                 }
             }
             // Gentle 120ms pause between folders to avoid Apple API rate limits
@@ -3808,32 +3897,32 @@ async function resolveTrackArtwork(path, parentNode) {
     const meta = State.meta[path];
     if (!meta) return;
     
-    // Check if hierarchical or selected folder art is already available
-    const existingArt = getArtworkForTrack(path);
-    if (existingArt) {
-        meta.artworkUrl = existingArt;
+    const targetFolderNode = parentNode || findNodeByPath(State.tree, getParentPath(path)) || State.tree;
+    const folderName = targetFolderNode ? targetFolderNode.name : '';
+
+    // Check if the track's own folder already has art before hitting remote APIs
+    const directFolderArt = targetFolderNode ? getDirectNodeArt(targetFolderNode) : null;
+    if (isValidArtworkUrl(directFolderArt)) {
+        meta.artworkUrl = directFolderArt;
         if (State.queueIndex !== -1 && State.queue[State.queueIndex] === path) {
-            DOM.npArt.src = existingArt;
+            DOM.npArt.src = directFolderArt;
             syncNowPlayingDisplays();
-            updateMediaSession(meta, existingArt);
+            updateMediaSession(meta, directFolderArt);
         }
         queueMetaSave(path, {
-            syncDisk: !existingArt.startsWith('blob:'),
+            syncDisk: !directFolderArt.startsWith('blob:'),
             diskDelayMs: 15000
         });
         renderQueue();
         return;
     }
-    
-    const targetFolderNode = parentNode || findNodeByPath(State.tree, path.includes('/') ? path.substring(0, path.lastIndexOf('/')) : '') || State.tree;
-    const folderName = targetFolderNode ? targetFolderNode.name : '';
 
     // Before fetching remotely, ensure local folder images and sibling track tags are checked
     if (targetFolderNode) {
         if (!isValidArtworkUrl(targetFolderNode.artUrl) && Array.isArray(targetFolderNode.images) && targetFolderNode.images.length > 0) {
             await resolveFolderLocalArt(targetFolderNode);
         }
-        if (!getArtworkForTrack(path) && Array.isArray(targetFolderNode.files)) {
+        if (!getDirectNodeArt(targetFolderNode) && Array.isArray(targetFolderNode.files)) {
             for (const sibPath of targetFolderNode.files) {
                 if (sibPath === path) continue;
                 const sibMeta = State.meta[sibPath];
@@ -3845,7 +3934,7 @@ async function resolveTrackArtwork(path, parentNode) {
                 if (isValidArtworkUrl(sibMeta?.artworkUrl)) break;
             }
         }
-        const sameFolderArt = getArtworkForTrack(path);
+        const sameFolderArt = getDirectNodeArt(targetFolderNode);
         if (isValidArtworkUrl(sameFolderArt)) {
             meta.artworkUrl = sameFolderArt;
             if (State.queueIndex !== -1 && State.queue[State.queueIndex] === path) {
@@ -3853,7 +3942,7 @@ async function resolveTrackArtwork(path, parentNode) {
                 syncNowPlayingDisplays();
                 updateMediaSession(meta, sameFolderArt);
             }
-            updateTreeNodeArt(targetFolderNode);
+            updateSubtreeArt(targetFolderNode);
             renderQueue();
             return;
         }
@@ -3871,13 +3960,20 @@ async function resolveTrackArtwork(path, parentNode) {
             }
             if (targetFolderNode) {
                 targetFolderNode.artUrl = externalArtUrl;
-                updateTreeNodeArt(targetFolderNode);
+                updateSubtreeArt(targetFolderNode);
                 if (targetFolderNode.handle) {
                     await cacheArtworkInAlbumFolder(targetFolderNode, externalArtUrl);
                 }
             }
             queueMetaSave(path, { diskDelayMs: 15000 });
             renderQueue();
+        } else {
+            const parentFallbackArt = getArtworkForTrack(path);
+            if (isValidArtworkUrl(parentFallbackArt) && State.queueIndex !== -1 && State.queue[State.queueIndex] === path) {
+                DOM.npArt.src = parentFallbackArt;
+                syncNowPlayingDisplays();
+                updateMediaSession(meta, parentFallbackArt);
+            }
         }
     } catch (e) {
         console.warn("Error resolving track artwork:", e);
@@ -4508,11 +4604,13 @@ function renderTreePreservingState(expandedPaths = null, preferredSelection = nu
 // optimistic UI mutations settle in order without racing File System Access handles.
 function enqueueDiskSync(taskFn) {
     pendingDiskOps++;
+    suppressExternalDiskSync(1500);
     const run = async () => {
         try {
             await taskFn();
         } finally {
             pendingDiskOps = Math.max(0, pendingDiskOps - 1);
+            suppressExternalDiskSync(1500);
         }
     };
     diskSyncChain = diskSyncChain.then(run, run);
@@ -4530,6 +4628,7 @@ async function resyncLibraryFromDisk() {
     State.tree = { name: State.dirHandle.name, path: '', children: {}, files: [], images: [], artUrl: null, handle: State.dirHandle };
     await walkDirectory(State.dirHandle, State.tree, '');
     await resolveFolderLocalArt(State.tree);
+    await refreshAllImageSignatures();
 
     State.queue = savedQueue.filter(p => State.files.has(p));
     if (State.queue.length === 0) {
@@ -4539,6 +4638,604 @@ async function resyncLibraryFromDisk() {
     }
     renderTreePreservingState(expanded, selected);
     renderQueue();
+}
+
+// ==========================================
+// Automatic Disk Library Watcher & Live Sync
+// ==========================================
+let libraryObserver = null;
+let diskWatchPollTimer = null;
+let diskWatchSyncTimer = null;
+let isDiskSyncRunning = false;
+let pendingDiskSyncOpts = null;
+let appDiskWriteSuppressionUntil = 0;
+let isSavingFolderCover = false;
+let lastKnownImageSignatures = new Map();
+let lastKnownTrackSignatures = new Map();
+
+function suppressExternalDiskSync(ms = 1500) {
+    const until = Date.now() + ms;
+    if (until > appDiskWriteSuppressionUntil) {
+        appDiskWriteSuppressionUntil = until;
+    }
+}
+
+function isIgnoredObserverFileName(name) {
+    if (!name) return true;
+    if (name === META_FILE_NAME || name === '.baseplayer_meta.json' || name === 'library_meta.json' || name === '.DS_Store') {
+        return true;
+    }
+    if (name.startsWith('.__baseplayer_tmp_')) return true;
+    if (/\.crswap(\s+\d+|\s*\(\d+\))?$/i.test(name)) return true;
+    if (/^(\.)?baseplayer_meta(\s+\d+|\s*\(\d+\))?\.json$/i.test(name)) return true;
+    return false;
+}
+
+function collectTreeFolders(node, map = new Map()) {
+    if (!node) return map;
+    map.set(node.path || '', node);
+    for (const k in (node.children || {})) {
+        collectTreeFolders(node.children[k], map);
+    }
+    return map;
+}
+
+async function computeNodeImageSignature(node, includeFileStat = false) {
+    if (!node || !Array.isArray(node.images) || node.images.length === 0) return '';
+    const namesKey = node.images.map(img => img.name).sort().join('|');
+    if (!includeFileStat) return namesKey;
+    const bestImg = pickPreferredLocalImage(node.images);
+    if (!bestImg) return namesKey;
+    try {
+        const f = await bestImg.getFile();
+        return `${namesKey}::${bestImg.name}:${f.size}:${f.lastModified}`;
+    } catch (e) {
+        return namesKey;
+    }
+}
+
+async function refreshAllImageSignatures(rootNode = State.tree) {
+    const folders = collectTreeFolders(rootNode);
+    const nextSignatures = new Map();
+    for (const [folderPath, node] of folders.entries()) {
+        nextSignatures.set(folderPath, await computeNodeImageSignature(node, true));
+    }
+    lastKnownImageSignatures = nextSignatures;
+}
+
+function mergeDiskSyncOpts(a, b) {
+    const base = a || {};
+    const incoming = b || {};
+    const mergedModified = new Set([
+        ...(base.modifiedAudioPaths || []),
+        ...(incoming.modifiedAudioPaths || [])
+    ]);
+    return {
+        checkImageMtimes: Boolean(base.checkImageMtimes || incoming.checkImageMtimes),
+        modifiedAudioPaths: Array.from(mergedModified)
+    };
+}
+
+function scheduleDiskLibrarySync(options = {}) {
+    if (!State.dirHandle) return;
+    const { delayMs = 350, ...syncOpts } = options;
+    pendingDiskSyncOpts = mergeDiskSyncOpts(pendingDiskSyncOpts, syncOpts);
+    if (diskWatchSyncTimer) {
+        clearTimeout(diskWatchSyncTimer);
+    }
+    diskWatchSyncTimer = setTimeout(() => {
+        diskWatchSyncTimer = null;
+        const opts = pendingDiskSyncOpts || {};
+        pendingDiskSyncOpts = null;
+        syncLibraryFromDisk(opts);
+    }, delayMs);
+}
+
+function handleFileSystemObserverRecords(records) {
+    if (!State.dirHandle || !Array.isArray(records) || records.length === 0) return;
+    if (pendingDiskOps > 0 || isWritingFolderMeta || isSavingFolderCover || Date.now() < appDiskWriteSuppressionUntil) {
+        return;
+    }
+
+    let hasRelevantRecord = false;
+    let checkImageMtimes = false;
+    const modifiedAudioPaths = [];
+
+    for (const record of records) {
+        if (!record) continue;
+        if (record.type === 'errored' || record.type === 'unknown') {
+            hasRelevantRecord = true;
+            checkImageMtimes = true;
+            continue;
+        }
+        const parts = Array.isArray(record.relativePathComponents) ? record.relativePathComponents : [];
+        const leafName = parts.length > 0 ? parts[parts.length - 1] : '';
+        if (leafName && isIgnoredObserverFileName(leafName)) {
+            continue;
+        }
+        hasRelevantRecord = true;
+        if (record.type === 'modified' && parts.length > 0) {
+            const relPath = parts.join('/');
+            const dotIdx = leafName.lastIndexOf('.');
+            const ext = dotIdx !== -1 ? leafName.toLowerCase().substring(dotIdx) : '';
+            if (IMAGE_EXTS.includes(ext)) {
+                checkImageMtimes = true;
+            } else if (AUDIO_EXTS.includes(ext)) {
+                modifiedAudioPaths.push(relPath);
+            }
+        } else if (record.type === 'appeared' || record.type === 'disappeared' || record.type === 'moved') {
+            checkImageMtimes = true;
+        }
+    }
+
+    if (!hasRelevantRecord) return;
+    scheduleDiskLibrarySync({ delayMs: 350, checkImageMtimes, modifiedAudioPaths });
+}
+
+function stopDiskLibraryWatcher() {
+    if (libraryObserver) {
+        try {
+            libraryObserver.disconnect();
+        } catch (e) {}
+        libraryObserver = null;
+    }
+    if (diskWatchPollTimer) {
+        clearInterval(diskWatchPollTimer);
+        diskWatchPollTimer = null;
+    }
+    if (diskWatchSyncTimer) {
+        clearTimeout(diskWatchSyncTimer);
+        diskWatchSyncTimer = null;
+    }
+    pendingDiskSyncOpts = null;
+    lastKnownImageSignatures.clear();
+    lastKnownTrackSignatures.clear();
+}
+
+async function startDiskLibraryWatcher(dirHandle) {
+    stopDiskLibraryWatcher();
+    if (!dirHandle) return;
+
+    await refreshAllImageSignatures(State.tree);
+
+    if (typeof FileSystemObserver === 'function') {
+        try {
+            libraryObserver = new FileSystemObserver((records) => {
+                handleFileSystemObserverRecords(records);
+            });
+            await libraryObserver.observe(dirHandle, { recursive: true });
+        } catch (err) {
+            console.warn('[AliPlayer] FileSystemObserver unavailable, falling back to focus/poll sync:', err);
+            libraryObserver = null;
+        }
+    }
+
+    // Periodic lightweight directory check as fallback (or backup alongside FileSystemObserver)
+    const pollMs = libraryObserver ? 15000 : 5000;
+    diskWatchPollTimer = setInterval(() => {
+        if (!document.hidden && State.dirHandle === dirHandle) {
+            scheduleDiskLibrarySync({ delayMs: 0, checkImageMtimes: false });
+        }
+    }, pollMs);
+}
+
+async function reconcileMovedAndRemovedTracks(addedTracks, removedTracks, candidateFiles) {
+    const movedPathMap = new Map();
+    const removedBySignature = new Map();
+
+    for (const oldPath of removedTracks) {
+        const m = State.meta[oldPath];
+        const size = m && m.size ? m.size : 0;
+        if (!size) continue;
+        const key = `${getBaseName(oldPath)}::${size}`;
+        if (!removedBySignature.has(key)) {
+            removedBySignature.set(key, oldPath);
+        } else {
+            removedBySignature.set(key, null); // Ambiguous duplicate; treat as add/remove
+        }
+    }
+
+    const trulyAddedTracks = [];
+    for (const addedPath of addedTracks) {
+        const handle = candidateFiles.get(addedPath);
+        let size = 0;
+        let lastModified = 0;
+        if (handle) {
+            try {
+                const file = await handle.getFile();
+                size = file.size;
+                lastModified = file.lastModified;
+                lastKnownTrackSignatures.set(addedPath, `${size}:${lastModified}`);
+            } catch (e) {}
+        }
+
+        const sigKey = size > 0 ? `${getBaseName(addedPath)}::${size}` : '';
+        const matchedOldPath = sigKey ? removedBySignature.get(sigKey) : null;
+        if (matchedOldPath && !movedPathMap.has(matchedOldPath)) {
+            removedBySignature.set(sigKey, null);
+            movedPathMap.set(matchedOldPath, addedPath);
+
+            const oldMeta = State.meta[matchedOldPath];
+            if (oldMeta) {
+                const migratedMeta = { ...oldMeta, path: addedPath, name: getBaseName(addedPath) };
+                if (getParentPath(matchedOldPath) !== getParentPath(addedPath) && migratedMeta.artworkUrl && migratedMeta.artworkUrl.startsWith('blob:')) {
+                    delete migratedMeta.artworkUrl;
+                }
+                delete State.meta[matchedOldPath];
+                State.meta[addedPath] = migratedMeta;
+                queueMetaDelete(matchedOldPath);
+                queueMetaSave(addedPath);
+            }
+            if (State.decodedCache.has(matchedOldPath)) {
+                State.decodedCache.set(addedPath, State.decodedCache.get(matchedOldPath));
+                State.decodedCache.delete(matchedOldPath);
+            }
+        } else {
+            const name = getBaseName(addedPath);
+            const dotIdx = name.lastIndexOf('.');
+            const ext = dotIdx !== -1 ? name.toLowerCase().substring(dotIdx) : '';
+            if (!State.meta[addedPath]) {
+                State.meta[addedPath] = { path: addedPath, name, ext, size, enriched: false };
+            } else if (size > 0) {
+                State.meta[addedPath].size = size;
+            }
+            trulyAddedTracks.push(addedPath);
+        }
+    }
+
+    const trulyRemovedTracks = [];
+    for (const oldPath of removedTracks) {
+        if (movedPathMap.has(oldPath)) continue;
+        trulyRemovedTracks.push(oldPath);
+        delete State.meta[oldPath];
+        lastKnownTrackSignatures.delete(oldPath);
+        queueMetaDelete(oldPath);
+        if (State.decodedCache.has(oldPath)) {
+            const cached = State.decodedCache.get(oldPath);
+            const cachedUrl = (cached && typeof cached === 'object') ? cached.url : cached;
+            if (cachedUrl && typeof cachedUrl === 'string' && cachedUrl.startsWith('blob:')) {
+                try { URL.revokeObjectURL(cachedUrl); } catch (e) {}
+            }
+            State.decodedCache.delete(oldPath);
+        }
+    }
+
+    return { movedPathMap, trulyAddedTracks, trulyRemovedTracks };
+}
+
+function reconcileQueueAfterDiskSync(movedPathMap) {
+    const prevPlayingPath = (State.queueIndex >= 0 && State.queueIndex < State.queue.length)
+        ? State.queue[State.queueIndex]
+        : null;
+    const nextQueue = [];
+    let nextQueueIndex = -1;
+
+    for (let i = 0; i < State.queue.length; i++) {
+        const p = State.queue[i];
+        const mapped = movedPathMap.get(p) || p;
+        if (State.files.has(mapped)) {
+            if (i === State.queueIndex) {
+                nextQueueIndex = nextQueue.length;
+            }
+            nextQueue.push(mapped);
+        }
+    }
+
+    if (nextQueueIndex === -1 && nextQueue.length > 0 && State.queueIndex !== -1) {
+        nextQueueIndex = Math.min(State.queueIndex, nextQueue.length - 1);
+    }
+
+    State.queue = nextQueue;
+    State.queueIndex = nextQueueIndex;
+
+    const curPath = (State.queueIndex >= 0 && State.queueIndex < State.queue.length)
+        ? State.queue[State.queueIndex]
+        : null;
+    if (curPath) {
+        const curMeta = State.meta[curPath];
+        const curArt = getArtworkForTrack(curPath);
+        const wasMoved = prevPlayingPath && movedPathMap.get(prevPlayingPath) === curPath;
+        const wasReplaced = prevPlayingPath && prevPlayingPath !== curPath && !wasMoved;
+        if ((wasMoved || wasReplaced) && curMeta) {
+            DOM.npTitle.textContent = curMeta.title || curMeta.name;
+            if (DOM.npPath) DOM.npPath.textContent = formatDisplayTrackPath(curPath);
+            DOM.npArtist.textContent = curMeta.artist || 'Unknown Artist';
+        }
+        DOM.npArt.src = curArt || NO_ART_SVG;
+        syncNowPlayingDisplays();
+        if (curMeta) updateMediaSession(curMeta, curArt || '');
+    } else if (prevPlayingPath) {
+        if (DOM.audio && !DOM.audio.paused) {
+            DOM.audio.pause();
+        }
+        if (DOM.audio) DOM.audio.removeAttribute('src');
+        DOM.npTitle.textContent = 'No track selected';
+        if (DOM.npPath) DOM.npPath.textContent = '';
+        DOM.npArtist.textContent = '—';
+        if (DOM.npMeta) DOM.npMeta.textContent = '';
+        DOM.npArt.src = NO_ART_SVG;
+        syncNowPlayingDisplays();
+        updateMediaSession(null, '');
+    }
+}
+
+function resolveSelectionAfterDiskSync(prevSelection, movedPathMap) {
+    if (!prevSelection) return prevSelection;
+    if (prevSelection === '__all__' || prevSelection === '__direct__') return prevSelection;
+    if (findNodeByPath(State.tree, prevSelection)) return prevSelection;
+
+    for (const [oldPath, newPath] of movedPathMap.entries()) {
+        if (oldPath.startsWith(prevSelection + '/')) {
+            const newDir = getParentPath(newPath);
+            if (newDir && findNodeByPath(State.tree, newDir)) {
+                return newDir;
+            }
+        }
+    }
+
+    let candidate = getParentPath(prevSelection);
+    while (candidate) {
+        if (findNodeByPath(State.tree, candidate)) return candidate;
+        candidate = getParentPath(candidate);
+    }
+    return '__all__';
+}
+
+async function enrichSyncedTracks(sessionId, dirHandle, tracksToParse, tracksForFolderLookup, modifiedSet) {
+    if (tracksToParse.length === 0) return;
+
+    let anyTagChanged = false;
+    for (const trackPath of tracksToParse) {
+        if (sessionId !== librarySessionId || State.dirHandle !== dirHandle) return;
+        const handle = State.files.get(trackPath);
+        const meta = State.meta[trackPath];
+        if (!handle || !meta) continue;
+        const changed = await parseLocalTrackTags(trackPath, handle, meta, modifiedSet.has(trackPath));
+        if (changed) {
+            anyTagChanged = true;
+            queueMetaSave(trackPath);
+        }
+    }
+    if (sessionId !== librarySessionId || State.dirHandle !== dirHandle) return;
+
+    const folderPaths = new Set();
+    for (const trackPath of tracksForFolderLookup) {
+        folderPaths.add(getParentPath(trackPath));
+    }
+    for (const folderPath of folderPaths) {
+        if (sessionId !== librarySessionId || State.dirHandle !== dirHandle) return;
+        const folderNode = findNodeByPath(State.tree, folderPath);
+        if (folderNode) {
+            await resolveMissingFolderArtwork(folderNode, false, false);
+        }
+    }
+    if (sessionId !== librarySessionId || State.dirHandle !== dirHandle) return;
+
+    await flushMetaSaves({ disk: folderMetaDiskDirty });
+    if (anyTagChanged || folderPaths.size > 0) {
+        if (DOM.treeRoot && !DOM.treeRoot.querySelector('.inline-rename-input')) {
+            renderTreePreservingState();
+        } else {
+            updateAllTreeThumbnails();
+            updateAllTreeLabels();
+            if (State.currentTracks.length > 0) {
+                renderTracks(State.currentTracks);
+            }
+        }
+        if (State.queueIndex !== -1 && State.queue[State.queueIndex]) {
+            const curPath = State.queue[State.queueIndex];
+            const curArt = getArtworkForTrack(curPath);
+            if (isValidArtworkUrl(curArt)) {
+                DOM.npArt.src = curArt;
+                syncNowPlayingDisplays();
+                const curMeta = State.meta[curPath];
+                if (curMeta) updateMediaSession(curMeta, curArt);
+            }
+        }
+        renderQueue();
+    }
+}
+
+async function syncLibraryFromDisk(options = {}) {
+    const sessionId = librarySessionId;
+    const dirHandle = State.dirHandle;
+    if (!dirHandle) return;
+
+    if (
+        pendingDiskOps > 0 ||
+        isWritingFolderMeta ||
+        isSavingFolderCover ||
+        State.dragPayload ||
+        Date.now() < appDiskWriteSuppressionUntil ||
+        document.querySelector('.inline-rename-input')
+    ) {
+        scheduleDiskLibrarySync({ ...options, delayMs: 900 });
+        return;
+    }
+
+    if (isDiskSyncRunning) {
+        pendingDiskSyncOpts = mergeDiskSyncOpts(pendingDiskSyncOpts, options);
+        return;
+    }
+
+    isDiskSyncRunning = true;
+    try {
+        let perm = 'denied';
+        try {
+            perm = await dirHandle.queryPermission({ mode: 'read' });
+        } catch (e) {}
+        if (perm !== 'granted') return;
+
+        const candidateFiles = new Map();
+        const candidateTree = { name: dirHandle.name, path: '', children: {}, files: [], images: [], artUrl: null, handle: dirHandle };
+        const candidateFolders = new Map();
+        candidateFolders.set('', candidateTree);
+
+        await walkDirectory(dirHandle, candidateTree, '', null, candidateFiles, null, candidateFolders);
+        if (sessionId !== librarySessionId || State.dirHandle !== dirHandle) return;
+
+        const addedTracks = [];
+        for (const path of candidateFiles.keys()) {
+            if (!State.files.has(path)) addedTracks.push(path);
+        }
+        const removedTracks = [];
+        for (const path of State.files.keys()) {
+            if (!candidateFiles.has(path)) removedTracks.push(path);
+        }
+
+        const actuallyModifiedTracks = [];
+        for (const modPath of (options.modifiedAudioPaths || [])) {
+            if (!candidateFiles.has(modPath) || !State.files.has(modPath)) continue;
+            try {
+                const f = await candidateFiles.get(modPath).getFile();
+                const sig = `${f.size}:${f.lastModified}`;
+                if (lastKnownTrackSignatures.get(modPath) !== sig) {
+                    lastKnownTrackSignatures.set(modPath, sig);
+                    actuallyModifiedTracks.push(modPath);
+                }
+            } catch (e) {}
+        }
+
+        const oldFolders = collectTreeFolders(State.tree);
+        const checkImageMtimes = Boolean(options.checkImageMtimes);
+        const changedImageFolderPaths = [];
+        const nextImageSignatures = new Map();
+
+        for (const [folderPath, candNode] of candidateFolders.entries()) {
+            const oldNode = oldFolders.get(folderPath);
+            const prevSig = lastKnownImageSignatures.get(folderPath);
+            const namesKey = candNode.images.map(img => img.name).sort().join('|');
+
+            if (!oldNode) {
+                if (candNode.images.length > 0) {
+                    changedImageFolderPaths.push(folderPath);
+                }
+                continue;
+            }
+
+            if (prevSig === undefined) {
+                const oldNamesKey = (oldNode.images || []).map(img => img.name).sort().join('|');
+                if (namesKey !== oldNamesKey) {
+                    changedImageFolderPaths.push(folderPath);
+                }
+            } else if (checkImageMtimes) {
+                const nextFullSig = await computeNodeImageSignature(candNode, true);
+                nextImageSignatures.set(folderPath, nextFullSig);
+                if (nextFullSig !== prevSig) {
+                    changedImageFolderPaths.push(folderPath);
+                }
+            } else if (namesKey !== prevSig.split('::')[0]) {
+                changedImageFolderPaths.push(folderPath);
+            }
+        }
+
+        const hasTrackOrStructureChanges = addedTracks.length > 0 || removedTracks.length > 0 || actuallyModifiedTracks.length > 0;
+        if (!hasTrackOrStructureChanges && changedImageFolderPaths.length === 0) {
+            if (checkImageMtimes) {
+                lastKnownImageSignatures = nextImageSignatures;
+            }
+            return;
+        }
+
+        // Fast path: only local cover images changed on disk (no added/removed/modified tracks)
+        if (!hasTrackOrStructureChanges) {
+            for (const folderPath of changedImageFolderPaths) {
+                const liveNode = findNodeByPath(State.tree, folderPath);
+                const candNode = candidateFolders.get(folderPath);
+                if (!liveNode || !candNode) continue;
+
+                if (liveNode.artUrl && typeof liveNode.artUrl === 'string' && liveNode.artUrl.startsWith('blob:')) {
+                    try { URL.revokeObjectURL(liveNode.artUrl); } catch (e) {}
+                }
+                liveNode.artUrl = null;
+                liveNode.images = candNode.images;
+                liveNode.handle = candNode.handle;
+                await resolveSingleFolderLocalArt(liveNode);
+                lastKnownImageSignatures.set(folderPath, await computeNodeImageSignature(liveNode, true));
+                updateSubtreeArt(liveNode);
+            }
+
+            if (State.queueIndex !== -1 && State.queue[State.queueIndex]) {
+                const curPath = State.queue[State.queueIndex];
+                const curArt = getArtworkForTrack(curPath);
+                DOM.npArt.src = curArt || NO_ART_SVG;
+                syncNowPlayingDisplays();
+                const curMeta = State.meta[curPath];
+                if (curMeta) updateMediaSession(curMeta, curArt || '');
+            }
+            renderQueue();
+            return;
+        }
+
+        // Tracks or folders changed: reconcile metadata, art, queue, and tree cleanly
+        const expanded = getExpandedNodePaths();
+        const prevSelection = State.currentFolderPath;
+        const changedImageSet = new Set(changedImageFolderPaths);
+
+        const { movedPathMap, trulyAddedTracks } = await reconcileMovedAndRemovedTracks(
+            addedTracks,
+            removedTracks,
+            candidateFiles
+        );
+
+        const modifiedSet = new Set(actuallyModifiedTracks);
+        for (const modPath of actuallyModifiedTracks) {
+            const m = State.meta[modPath];
+            if (m) {
+                delete m.waveform;
+                m.id3_parsed = false;
+                m.audio_info_parsed = false;
+            }
+        }
+
+        for (const [folderPath, candNode] of candidateFolders.entries()) {
+            const oldNode = oldFolders.get(folderPath);
+            if (oldNode && !changedImageSet.has(folderPath)) {
+                candNode.artUrl = oldNode.artUrl;
+            } else {
+                if (oldNode && oldNode.artUrl && typeof oldNode.artUrl === 'string' && oldNode.artUrl.startsWith('blob:')) {
+                    try { URL.revokeObjectURL(oldNode.artUrl); } catch (e) {}
+                }
+                await resolveSingleFolderLocalArt(candNode);
+            }
+            nextImageSignatures.set(folderPath, await computeNodeImageSignature(candNode, true));
+        }
+
+        for (const [oldFolderPath, oldNode] of oldFolders.entries()) {
+            if (!candidateFolders.has(oldFolderPath) && oldNode.artUrl && typeof oldNode.artUrl === 'string' && oldNode.artUrl.startsWith('blob:')) {
+                try { URL.revokeObjectURL(oldNode.artUrl); } catch (e) {}
+            }
+        }
+
+        if (sessionId !== librarySessionId || State.dirHandle !== dirHandle) return;
+
+        lastKnownImageSignatures = nextImageSignatures;
+        State.files = candidateFiles;
+        State.tree = candidateTree;
+
+        reconcileQueueAfterDiskSync(movedPathMap);
+
+        const targetSelection = resolveSelectionAfterDiskSync(prevSelection, movedPathMap);
+        renderTreePreservingState(expanded, targetSelection);
+        renderQueue();
+        updateNowPlayingJumpToAlbum();
+
+        const tracksToParse = [...trulyAddedTracks, ...actuallyModifiedTracks];
+        if (tracksToParse.length > 0) {
+            await enrichSyncedTracks(sessionId, dirHandle, tracksToParse, trulyAddedTracks, modifiedSet);
+        } else {
+            await flushMetaSaves({ disk: folderMetaDiskDirty });
+        }
+    } catch (err) {
+        console.warn('[AliPlayer] Automatic disk library sync error:', err);
+    } finally {
+        isDiskSyncRunning = false;
+        if (pendingDiskSyncOpts) {
+            const queued = pendingDiskSyncOpts;
+            pendingDiskSyncOpts = null;
+            scheduleDiskLibrarySync({ ...queued, delayMs: 300 });
+        }
+    }
 }
 
 function repathSubtreeInMemory(node, oldPrefix, newPrefix, newName, subNodeMap = {}, relPrefix = '') {
@@ -5183,6 +5880,8 @@ async function saveFolderCoverImage(folderNode, file, options = {}) {
     }
 
     const targetFileName = `cover${ext}`;
+    isSavingFolderCover = true;
+    suppressExternalDiskSync(2000);
 
     try {
         // Refresh image handle list from disk first so we accurately detect any existing cover art
@@ -5247,6 +5946,7 @@ async function saveFolderCoverImage(folderNode, file, options = {}) {
 
         folderNode.images = [coverHandle, ...remainingImages.filter(img => img.name.toLowerCase() !== targetFileName.toLowerCase())];
         folderNode.artUrl = URL.createObjectURL(finalFile);
+        lastKnownImageSignatures.set(folderNode.path || '', await computeNodeImageSignature(folderNode, true));
 
         // For album folders containing direct tracks, clear stale per-track art overrides so
         // tracks table, queue, and Now Playing immediately reflect the new disk cover.
@@ -5267,17 +5967,18 @@ async function saveFolderCoverImage(folderNode, file, options = {}) {
             }
         }
 
-        updateTreeNodeArt(folderNode);
+        updateSubtreeArt(folderNode);
         if (State.currentFolderPath === folderNode.path) {
             updateTracksPaneHeader(folderNode.path);
         }
         if (State.queueIndex !== -1 && State.queue[State.queueIndex]) {
             const curPath = State.queue[State.queueIndex];
-            if (Array.isArray(folderNode.files) && folderNode.files.includes(curPath)) {
-                DOM.npArt.src = folderNode.artUrl;
+            if (!folderNode.path || curPath.startsWith(folderNode.path + '/') || (Array.isArray(folderNode.files) && folderNode.files.includes(curPath))) {
+                const curArt = getArtworkForTrack(curPath);
+                DOM.npArt.src = curArt || NO_ART_SVG;
                 syncNowPlayingDisplays();
                 const curMeta = State.meta[curPath];
-                if (curMeta) updateMediaSession(curMeta, folderNode.artUrl);
+                if (curMeta) updateMediaSession(curMeta, curArt || '');
             }
         }
         renderQueue();
@@ -5325,6 +6026,7 @@ async function saveFolderCoverImage(folderNode, file, options = {}) {
                     }
                     node.artUrl = null;
                     await resolveFolderLocalArt(node);
+                    lastKnownImageSignatures.set(node.path || '', await computeNodeImageSignature(node, true));
 
                     let restoredMeta = false;
                     for (const [f, prev] of Object.entries(prevTrackArtMeta)) {
@@ -5341,7 +6043,7 @@ async function saveFolderCoverImage(folderNode, file, options = {}) {
                         await flushMetaSaves({ disk: true });
                     }
 
-                    updateTreeNodeArt(node);
+                    updateSubtreeArt(node);
                     if (State.currentFolderPath === node.path) {
                         updateTracksPaneHeader(node.path);
                     }
@@ -5374,6 +6076,9 @@ async function saveFolderCoverImage(folderNode, file, options = {}) {
         console.error('Failed to save folder artwork:', err);
         showNotification('Failed to save folder artwork: ' + err.message, true);
         return false;
+    } finally {
+        isSavingFolderCover = false;
+        suppressExternalDiskSync(2000);
     }
 }
 
@@ -6167,17 +6872,21 @@ function shuffleCurrentTracks() {
     showNotification(`Shuffled ${shuffled.length} ${shuffled.length === 1 ? 'track' : 'tracks'}.`);
 }
 
-function shuffleCurrentAlbums() {
-    if (!State.currentTracks || State.currentTracks.length === 0) return;
-    const albumGroups = getTrackAlbumGroups(State.currentTracks);
+function shuffleAlbums(paths, label = '') {
+    if (!paths || paths.length === 0) return;
+    const albumGroups = getTrackAlbumGroups(paths);
     if (albumGroups.length <= 1) {
-        playTrackQueue(State.currentTracks, 0);
+        playTrackQueue(paths, 0);
         return;
     }
     const shuffledGroups = shuffleArray(albumGroups);
     const queued = shuffledGroups.flat();
     playTrackQueue(queued, 0);
-    showNotification(`Queued ${shuffledGroups.length} albums in random order (${queued.length} tracks).`);
+    showNotification(`Queued ${shuffledGroups.length} albums${label ? ` from ${label}` : ''} in random order (${queued.length} tracks).`);
+}
+
+function shuffleCurrentAlbums() {
+    shuffleAlbums(State.currentTracks);
 }
 
 function selectExplorerRow(rowEl, tracks, label, isInitial = false, path = null) {
@@ -6239,7 +6948,8 @@ function autoSelectInitialFolder() {
     }
 }
 
-function getEffectiveNodeArt(node) {
+// Resolve artwork belonging directly to a folder node (local cover or direct track art, no child/parent traversal)
+function getDirectNodeArt(node) {
     if (!node) return null;
     if (isValidArtworkUrl(node.artUrl)) return node.artUrl;
     let blobFallback = null;
@@ -6250,56 +6960,68 @@ function getEffectiveNodeArt(node) {
             if (!blobFallback) blobFallback = m.artworkUrl;
         }
     }
-    if (blobFallback) return blobFallback;
+    return blobFallback;
+}
+
+// Resolve artwork belonging to a folder node or any of its descendants (never walking up to parents)
+function getDescendantNodeArt(node) {
+    if (!node) return null;
+    const directArt = getDirectNodeArt(node);
+    if (isValidArtworkUrl(directArt)) return directArt;
     for (const k in (node.children || {})) {
-        const subArt = getEffectiveNodeArt(node.children[k]);
-        if (subArt) return subArt;
+        const subArt = getDescendantNodeArt(node.children[k]);
+        if (isValidArtworkUrl(subArt)) return subArt;
     }
     return null;
 }
 
-// Hierarchically resolve artwork for any track (direct metadata, same/ancestor folder art, or selected folder)
+// Walk upward from a folder node to find the closest ancestor folder that has its own direct artwork
+function getClosestParentArt(node) {
+    if (!node || !node.path) return null;
+    let dirPath = getParentPath(node.path);
+    while (true) {
+        const parentNode = findNodeByPath(State.tree, dirPath);
+        if (parentNode) {
+            const art = getDirectNodeArt(parentNode);
+            if (isValidArtworkUrl(art)) return art;
+        }
+        if (!dirPath) break;
+        dirPath = getParentPath(dirPath);
+    }
+    return null;
+}
+
+function getEffectiveNodeArt(node) {
+    if (!node) return null;
+    const ownOrDescendantArt = getDescendantNodeArt(node);
+    if (isValidArtworkUrl(ownOrDescendantArt)) return ownOrDescendantArt;
+    return getClosestParentArt(node);
+}
+
+// Hierarchically resolve artwork for any track (direct metadata, same folder, or closest parent folder art)
 function getArtworkForTrack(path) {
     if (!path) return null;
     const meta = State.meta[path];
     if (meta && isValidArtworkUrl(meta.artworkUrl) && !meta.artworkUrl.startsWith('blob:')) {
         return meta.artworkUrl;
     }
-    
-    // 1. Walk up from track's parent folder all the way to root
-    let dirPath = path.includes('/') ? path.substring(0, path.lastIndexOf('/')) : '';
+
+    // 1. Walk up from track's parent folder all the way to root, checking each folder's own art
+    let dirPath = getParentPath(path);
     while (true) {
         const node = findNodeByPath(State.tree, dirPath);
         if (node) {
-            const art = getEffectiveNodeArt(node);
+            const art = getDirectNodeArt(node);
             if (isValidArtworkUrl(art)) return art;
         }
         if (!dirPath) break;
-        const lastSlash = dirPath.lastIndexOf('/');
-        dirPath = lastSlash !== -1 ? dirPath.substring(0, lastSlash) : '';
+        dirPath = getParentPath(dirPath);
     }
 
     if (meta && isValidArtworkUrl(meta.artworkUrl)) {
         return meta.artworkUrl;
     }
-    
-    // 2. Check currently selected folder in Library explorer
-    const selectedRow = document.querySelector('.tree-row.selected');
-    if (selectedRow) {
-        const selPath = selectedRow.getAttribute('data-path');
-        if (selPath && selPath !== '__all__' && selPath !== '__direct__') {
-            const selNode = findNodeByPath(State.tree, selPath);
-            if (selNode) {
-                const art = getEffectiveNodeArt(selNode);
-                if (art) return art;
-            }
-        }
-    }
-    
-    // 3. Fallback to root library art if available
-    const rootArt = getEffectiveNodeArt(State.tree);
-    if (rootArt) return rootArt;
-    
+
     return null;
 }
 
@@ -6310,9 +7032,9 @@ function updateTreeNodeArt(node) {
     if (!row) return;
     
     const artUrl = getEffectiveNodeArt(node);
+    const existingPlaceholder = row.querySelector('.tree-thumbnail-placeholder');
+    const existingThumb = row.querySelector('.tree-thumbnail');
     if (artUrl) {
-        const existingPlaceholder = row.querySelector('.tree-thumbnail-placeholder');
-        const existingThumb = row.querySelector('.tree-thumbnail');
         if (existingThumb) {
             existingThumb.src = artUrl;
         } else if (existingPlaceholder) {
@@ -6321,31 +7043,56 @@ function updateTreeNodeArt(node) {
             img.src = artUrl;
             row.replaceChild(img, existingPlaceholder);
         }
-        if (State.currentFolderPath === node.path) {
-            updateTracksPaneHeader(node.path);
-        } else if (
-            DOM.tracksTbody &&
-            (State.currentFolderPath === '__all__' ||
-            (State.currentFolderPath && node.path.startsWith(State.currentFolderPath + '/')))
-        ) {
-            const dividerRow = Array.from(DOM.tracksTbody.children).find(
-                el => el.classList.contains('tracks-album-divider') && el.getAttribute('data-folder-path') === node.path
-            );
-            if (dividerRow) {
-                const linkEl = dividerRow.querySelector('.tracks-album-divider-link');
-                const existingImg = dividerRow.querySelector('img.tracks-album-divider-cover');
-                const existingPlaceholder = dividerRow.querySelector('.tracks-album-divider-cover.placeholder');
+    } else if (existingThumb) {
+        const hasChildren = Object.keys(node.children || {}).some(k => {
+            const childTracks = getAllFiles(node.children[k]);
+            return childTracks && childTracks.length > 0;
+        });
+        const placeholder = document.createElement('div');
+        placeholder.className = 'tree-thumbnail-placeholder';
+        placeholder.innerHTML = `<i class="tree-icon fa-solid ${hasChildren ? 'fa-folder' : 'fa-compact-disc'}"></i>`;
+        row.replaceChild(placeholder, existingThumb);
+    }
+
+    if (State.currentFolderPath === node.path) {
+        updateTracksPaneHeader(node.path);
+    } else if (
+        DOM.tracksTbody &&
+        (State.currentFolderPath === '__all__' ||
+        (State.currentFolderPath && node.path.startsWith(State.currentFolderPath + '/')))
+    ) {
+        const dividerRow = Array.from(DOM.tracksTbody.children).find(
+            el => el.classList.contains('tracks-album-divider') && el.getAttribute('data-folder-path') === node.path
+        );
+        if (dividerRow) {
+            const linkEl = dividerRow.querySelector('.tracks-album-divider-link');
+            const existingImg = dividerRow.querySelector('img.tracks-album-divider-cover');
+            const existingDividerPlaceholder = dividerRow.querySelector('.tracks-album-divider-cover.placeholder');
+            if (artUrl) {
                 if (existingImg) {
                     existingImg.src = artUrl;
-                } else if (existingPlaceholder && linkEl) {
+                } else if (existingDividerPlaceholder && linkEl) {
                     const img = document.createElement('img');
                     img.className = 'tracks-album-divider-cover';
                     img.src = artUrl;
                     img.alt = '';
-                    linkEl.replaceChild(img, existingPlaceholder);
+                    linkEl.replaceChild(img, existingDividerPlaceholder);
                 }
+            } else if (existingImg && linkEl) {
+                const placeholder = document.createElement('div');
+                placeholder.className = 'tracks-album-divider-cover placeholder';
+                placeholder.innerHTML = '<i class="fa-solid fa-record-vinyl"></i>';
+                linkEl.replaceChild(placeholder, existingImg);
             }
         }
+    }
+}
+
+function updateSubtreeArt(node) {
+    if (!node) return;
+    updateTreeNodeArt(node);
+    for (const k in (node.children || {})) {
+        updateSubtreeArt(node.children[k]);
     }
 }
 
@@ -7519,111 +8266,401 @@ function collapseAllQueueAlbumGroups(exceptGroupKey = null) {
     });
 }
 
-function clearQueueDropIndicators() {
-    document.querySelectorAll('.queue-dragging').forEach(el => el.classList.remove('queue-dragging'));
-    document.querySelectorAll('.queue-drop-before').forEach(el => el.classList.remove('queue-drop-before'));
-    document.querySelectorAll('.queue-drop-after').forEach(el => el.classList.remove('queue-drop-after'));
+let suppressQueueClickUntil = 0;
+
+function syncContainerQueueRanges(containerEl) {
+    if (!containerEl) return;
+    let cursor = typeof containerEl._queueUpcomingStart === 'number' ? containerEl._queueUpcomingStart : 0;
+    Array.from(containerEl.children).forEach((child) => {
+        const count = Number(child.dataset.queueCount) || 1;
+        child._liveQueueRange = [cursor, cursor + count - 1];
+        cursor += count;
+    });
 }
 
-let queueDragState = null;
+function flipReorderChildren(parent, mutateDomFn) {
+    if (!parent) {
+        mutateDomFn();
+        return;
+    }
+    const prefersReduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced) {
+        mutateDomFn();
+        return;
+    }
 
-function moveQueueRange(srcStart, srcEnd, insertPos) {
-    if (srcStart < 0 || srcEnd < srcStart || srcEnd >= State.queue.length) return false;
-    if (insertPos >= srcStart && insertPos <= srcEnd + 1) return false;
+    const children = Array.from(parent.children);
+    const firstRects = new Map();
+    children.forEach((child) => {
+        firstRects.set(child, child.getBoundingClientRect());
+    });
+
+    // Clear any in-flight transform so lastRect reflects final layout geometry cleanly.
+    children.forEach((child) => {
+        if (child._flipCleanupTimer) {
+            clearTimeout(child._flipCleanupTimer);
+            child._flipCleanupTimer = null;
+        }
+        child.style.transition = 'none';
+        child.style.transform = '';
+    });
+
+    mutateDomFn();
+
+    const moved = [];
+    children.forEach((child) => {
+        if (!child.isConnected) return;
+        const first = firstRects.get(child);
+        if (!first) return;
+        const last = child.getBoundingClientRect();
+        const dx = first.left - last.left;
+        const dy = first.top - last.top;
+        if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return;
+        child.style.transition = 'none';
+        child.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+        moved.push(child);
+    });
+
+    if (moved.length === 0) return;
+
+    void parent.offsetHeight;
+    requestAnimationFrame(() => {
+        moved.forEach((child) => {
+            if (!child.isConnected) return;
+            child.style.transition = 'transform 0.2s cubic-bezier(0.22, 1, 0.36, 1)';
+            child.style.transform = 'translate3d(0, 0, 0)';
+            const cleanup = () => {
+                if (!child.isConnected) return;
+                child.style.transition = '';
+                child.style.transform = '';
+                if (child._flipCleanupTimer) {
+                    clearTimeout(child._flipCleanupTimer);
+                    child._flipCleanupTimer = null;
+                }
+            };
+            child.addEventListener('transitionend', (ev) => {
+                if (ev.propertyName === 'transform') cleanup();
+            }, { once: true });
+            child._flipCleanupTimer = setTimeout(cleanup, 260);
+        });
+    });
+}
+
+function collectQueueFlipEntries(containerEl) {
+    const groupRects = new Map();
+    const trackRects = new Map();
+    const trackCounts = new Map();
+    if (!containerEl) return { groupRects, trackRects };
+
+    const nextTrackKey = (p) => {
+        const occ = (trackCounts.get(p) || 0) + 1;
+        trackCounts.set(p, occ);
+        return `${p}#${occ}`;
+    };
+
+    for (const el of Array.from(containerEl.children)) {
+        if (el.classList.contains('queue-album-group')) {
+            const groupKey = el.getAttribute('data-group-key');
+            const groupRect = el.getBoundingClientRect();
+            if (groupKey && (groupRect.width > 0 || groupRect.height > 0)) {
+                groupRects.set(groupKey, groupRect);
+            }
+            const isExpanded = el.classList.contains('expanded');
+            el.querySelectorAll('.queue-album-children-inner > .queue-item[data-path]').forEach(child => {
+                const p = child.getAttribute('data-path');
+                if (!p) return;
+                const key = nextTrackKey(p);
+                const rect = isExpanded ? child.getBoundingClientRect() : groupRect;
+                if (rect && (rect.width > 0 || rect.height > 0)) {
+                    trackRects.set(key, rect);
+                }
+            });
+        } else if (el.classList.contains('queue-item')) {
+            const p = el.getAttribute('data-path');
+            if (!p) continue;
+            const key = nextTrackKey(p);
+            const rect = el.getBoundingClientRect();
+            if (rect.width > 0 || rect.height > 0) {
+                trackRects.set(key, rect);
+            }
+        }
+    }
+    return { groupRects, trackRects };
+}
+
+function playQueueFlipFromSnapshot(containerEl, snapshot) {
+    if (!containerEl || !snapshot) return;
+    const { groupRects, trackRects } = snapshot;
+    if (groupRects.size === 0 && trackRects.size === 0) return;
+
+    const trackCounts = new Map();
+    const nextTrackKey = (p) => {
+        const occ = (trackCounts.get(p) || 0) + 1;
+        trackCounts.set(p, occ);
+        return `${p}#${occ}`;
+    };
+
+    const pendingAnimations = [];
+    const queueAnimatedEl = (el, firstRect) => {
+        if (!firstRect) return;
+        const lastRect = el.getBoundingClientRect();
+        if (lastRect.width === 0 && lastRect.height === 0) return;
+        const dx = firstRect.left - lastRect.left;
+        const dy = firstRect.top - lastRect.top;
+        if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return;
+        el.style.transition = 'none';
+        el.style.transform = `translate(${dx}px, ${dy}px)`;
+        pendingAnimations.push(el);
+    };
+
+    for (const el of Array.from(containerEl.children)) {
+        if (el.classList.contains('queue-album-group')) {
+            const groupKey = el.getAttribute('data-group-key');
+            const firstGroupRect = groupKey ? groupRects.get(groupKey) : null;
+            const childEls = Array.from(el.querySelectorAll('.queue-album-children-inner > .queue-item[data-path]'));
+            if (firstGroupRect) {
+                queueAnimatedEl(el, firstGroupRect);
+                childEls.forEach(c => {
+                    const p = c.getAttribute('data-path');
+                    if (p) nextTrackKey(p);
+                });
+            } else {
+                const isExpanded = el.classList.contains('expanded');
+                if (isExpanded) {
+                    childEls.forEach(c => {
+                        const p = c.getAttribute('data-path');
+                        if (p) queueAnimatedEl(c, trackRects.get(nextTrackKey(p)));
+                    });
+                } else if (childEls.length > 0) {
+                    let firstChildRect = null;
+                    childEls.forEach(c => {
+                        const p = c.getAttribute('data-path');
+                        if (!p) return;
+                        const r = trackRects.get(nextTrackKey(p));
+                        if (!firstChildRect && r) firstChildRect = r;
+                    });
+                    if (firstChildRect) queueAnimatedEl(el, firstChildRect);
+                }
+            }
+        } else if (el.classList.contains('queue-item')) {
+            const p = el.getAttribute('data-path');
+            if (p) {
+                queueAnimatedEl(el, trackRects.get(nextTrackKey(p)));
+            }
+        }
+    }
+
+    if (pendingAnimations.length === 0) return;
+    void containerEl.offsetHeight;
+
+    requestAnimationFrame(() => {
+        pendingAnimations.forEach(el => {
+            el.style.transition = 'transform 0.3s cubic-bezier(0.22, 1, 0.36, 1)';
+            el.style.transform = '';
+            const cleanup = () => {
+                el.style.transition = '';
+                el.style.transform = '';
+                el.removeEventListener('transitionend', onEnd);
+                clearTimeout(timer);
+            };
+            const onEnd = (ev) => {
+                if (ev.target === el && ev.propertyName === 'transform') cleanup();
+            };
+            el.addEventListener('transitionend', onEnd);
+            const timer = setTimeout(cleanup, 340);
+        });
+    });
+}
+
+function animateQueueListFLIP(mutateFn) {
+    const prefersReduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced) {
+        mutateFn();
+        return;
+    }
+    const desktopSnapshot = collectQueueFlipEntries(DOM.queueList);
+    const mobileSnapshot = collectQueueFlipEntries(DOM.mobileQueueList);
+    mutateFn();
+    playQueueFlipFromSnapshot(DOM.queueList, desktopSnapshot);
+    playQueueFlipFromSnapshot(DOM.mobileQueueList, mobileSnapshot);
+}
+
+function reorderQueueArray(queue, srcStart, srcEnd, insertPos) {
+    if (srcStart < 0 || srcEnd < srcStart || srcEnd >= queue.length) return null;
+    if (insertPos >= srcStart && insertPos <= srcEnd + 1) return null;
+
+    const count = srcEnd - srcStart + 1;
+    const moved = queue.slice(srcStart, srcEnd + 1);
+    const remaining = [...queue.slice(0, srcStart), ...queue.slice(srcEnd + 1)];
+    const adjustedPos = Math.max(0, Math.min(remaining.length, insertPos > srcStart ? insertPos - count : insertPos));
+    return [...remaining.slice(0, adjustedPos), ...moved, ...remaining.slice(adjustedPos)];
+}
+
+function moveQueueRange(srcStart, srcEnd, insertPos, beforeRender = null) {
+    const nextQueue = reorderQueueArray(State.queue, srcStart, srcEnd, insertPos);
+    if (!nextQueue) return false;
 
     const beforeQueue = [...State.queue];
     const beforeIndex = State.queueIndex;
-    const count = srcEnd - srcStart + 1;
-    const moved = State.queue.slice(srcStart, srcEnd + 1);
-    const remaining = [...State.queue.slice(0, srcStart), ...State.queue.slice(srcEnd + 1)];
-    const adjustedPos = Math.max(0, Math.min(remaining.length, insertPos > srcStart ? insertPos - count : insertPos));
-    const nextQueue = [...remaining.slice(0, adjustedPos), ...moved, ...remaining.slice(adjustedPos)];
-
     State.queue = nextQueue;
     recordQueueUndo('reorder queue', beforeQueue, beforeIndex, State.queue, State.queueIndex);
-    renderQueue();
+    animateQueueListFLIP(() => {
+        if (typeof beforeRender === 'function') beforeRender();
+        renderQueue();
+    });
     renderTracks(State.currentTracks);
     return true;
 }
 
-function attachQueueDragHandlers({ dragEl, dropTargetEl, highlightEl, getRange, isExpandedGroup = () => false }) {
-    dragEl.draggable = true;
+function attachQueueDragHandlers({ dragEl, highlightEl, getRange }) {
+    dragEl.draggable = false;
+    const [initStart, initEnd] = getRange();
+    highlightEl.dataset.queueCount = String(Math.max(1, initEnd - initStart + 1));
 
-    dragEl.addEventListener('dragstart', (e) => {
-        if (e.target.closest('.queue-item-remove')) {
-            e.preventDefault();
+    dragEl.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || e.pointerType === 'touch' || e.target.closest('.queue-item-remove')) {
             return;
         }
-        e.stopPropagation();
-        const [startIndex, endIndex] = getRange();
-        queueDragState = { startIndex, endIndex, sourceEl: highlightEl };
-        e.dataTransfer.effectAllowed = 'move';
-        e.dataTransfer.setData('text/plain', 'queue-reorder');
-        highlightEl.classList.add('queue-dragging');
-    });
+        const parent = highlightEl.parentElement;
+        if (!parent || parent.children.length < 2) return;
 
-    dragEl.addEventListener('dragend', () => {
-        queueDragState = null;
-        clearQueueDropIndicators();
-    });
+        const startX = e.clientX;
+        const startY = e.clientY;
+        let latestClientY = e.clientY;
+        let dragActivated = false;
+        let initialQueue = null;
+        let initialIndex = State.queueIndex;
+        let autoScrollRaf = null;
+        const scrollContainer = parent.closest('.queue-content, .mobile-sheet-body');
 
-    const computeDropTarget = (e) => {
-        if (!queueDragState) return null;
-        if (dropTargetEl !== highlightEl || isExpandedGroup()) {
-            if (isExpandedGroup() && e.target.closest('.queue-album-children-inner')) {
-                return null;
+        const evaluateReorderAtY = (clientY) => {
+            if (!highlightEl.isConnected || highlightEl.parentElement !== parent) return;
+            syncContainerQueueRanges(parent);
+            const myRange = highlightEl._liveQueueRange;
+            if (!myRange) return;
+
+            const parentRect = parent.getBoundingClientRect();
+            const children = Array.from(parent.children);
+            const myIdx = children.indexOf(highlightEl);
+            if (myIdx === -1) return;
+
+            // Layout-only midpoint (immune to active FLIP transforms so fast drags never oscillate).
+            const getLayoutMidY = (sib) => {
+                return parentRect.top + (sib.offsetTop - parent.offsetTop) + (sib.offsetHeight / 2);
+            };
+
+            let targetBeforeNode = null;
+            let insertPos = null;
+
+            for (let i = myIdx - 1; i >= 0; i--) {
+                const sib = children[i];
+                if (clientY < getLayoutMidY(sib)) {
+                    targetBeforeNode = sib;
+                    insertPos = sib._liveQueueRange[0];
+                } else {
+                    break;
+                }
             }
-        }
-        const [tStart, tEnd] = getRange();
-        if (tStart >= queueDragState.startIndex && tEnd <= queueDragState.endIndex) return null;
 
-        const rect = highlightEl.getBoundingClientRect();
-        let placeAfter = e.clientY >= rect.top + rect.height / 2;
-        if (isExpandedGroup()) placeAfter = false;
+            if (targetBeforeNode === null) {
+                let lastAfterSib = null;
+                for (let i = myIdx + 1; i < children.length; i++) {
+                    const sib = children[i];
+                    if (clientY > getLayoutMidY(sib)) {
+                        lastAfterSib = sib;
+                        insertPos = sib._liveQueueRange[1] + 1;
+                    } else {
+                        break;
+                    }
+                }
+                if (lastAfterSib !== null) {
+                    targetBeforeNode = lastAfterSib.nextSibling;
+                }
+            }
 
-        const insertPos = placeAfter ? (tEnd + 1) : tStart;
-        if (insertPos >= queueDragState.startIndex && insertPos <= queueDragState.endIndex + 1) return null;
+            if (insertPos === null) return;
+            const nextQueue = reorderQueueArray(State.queue, myRange[0], myRange[1], insertPos);
+            if (!nextQueue) return;
 
-        return { placeAfter, insertPos };
-    };
+            State.queue = nextQueue;
+            flipReorderChildren(parent, () => {
+                parent.insertBefore(highlightEl, targetBeforeNode);
+            });
+            syncContainerQueueRanges(parent);
+        };
 
-    dropTargetEl.addEventListener('dragover', (e) => {
-        if (!queueDragState) return;
-        if (isExpandedGroup() && e.target.closest('.queue-album-children-inner')) return;
-        const dropInfo = computeDropTarget(e);
-        if (!dropInfo) {
-            highlightEl.classList.remove('queue-drop-before', 'queue-drop-after');
-            return;
-        }
-        e.preventDefault();
-        e.stopPropagation();
-        e.dataTransfer.dropEffect = 'move';
-        document.querySelectorAll('.queue-drop-before, .queue-drop-after').forEach(el => {
-            if (el !== highlightEl) el.classList.remove('queue-drop-before', 'queue-drop-after');
-        });
-        highlightEl.classList.toggle('queue-drop-before', !dropInfo.placeAfter);
-        highlightEl.classList.toggle('queue-drop-after', dropInfo.placeAfter);
-    });
+        const runAutoScroll = () => {
+            if (!dragActivated || !scrollContainer) {
+                autoScrollRaf = null;
+                return;
+            }
+            const rect = scrollContainer.getBoundingClientRect();
+            const edge = 44;
+            let delta = 0;
+            if (latestClientY < rect.top + edge) {
+                delta = -Math.max(2, Math.round(((rect.top + edge - latestClientY) / edge) * 10));
+            } else if (latestClientY > rect.bottom - edge) {
+                delta = Math.max(2, Math.round(((latestClientY - (rect.bottom - edge)) / edge) * 10));
+            }
+            if (delta !== 0) {
+                const prevScrollTop = scrollContainer.scrollTop;
+                scrollContainer.scrollTop += delta;
+                if (scrollContainer.scrollTop !== prevScrollTop) {
+                    evaluateReorderAtY(latestClientY);
+                }
+            }
+            autoScrollRaf = requestAnimationFrame(runAutoScroll);
+        };
 
-    dropTargetEl.addEventListener('dragleave', (e) => {
-        if (!queueDragState) return;
-        if (!dropTargetEl.contains(e.relatedTarget)) {
-            highlightEl.classList.remove('queue-drop-before', 'queue-drop-after');
-        }
-    });
+        const onPointerMove = (moveEvent) => {
+            latestClientY = moveEvent.clientY;
+            if (!dragActivated) {
+                const dist = Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY);
+                if (dist < 5) return;
+                dragActivated = true;
+                initialQueue = [...State.queue];
+                initialIndex = State.queueIndex;
+                syncContainerQueueRanges(parent);
+                highlightEl.classList.add('queue-dragging-live');
+                document.body.classList.add('queue-reordering');
+                const sel = window.getSelection();
+                if (sel) sel.removeAllRanges();
+                if (scrollContainer && autoScrollRaf === null) {
+                    autoScrollRaf = requestAnimationFrame(runAutoScroll);
+                }
+            }
+            moveEvent.preventDefault();
+            evaluateReorderAtY(latestClientY);
+        };
 
-    dropTargetEl.addEventListener('drop', (e) => {
-        if (!queueDragState) return;
-        if (isExpandedGroup() && e.target.closest('.queue-album-children-inner')) return;
-        const dropInfo = computeDropTarget(e);
-        e.preventDefault();
-        e.stopPropagation();
-        const { startIndex, endIndex } = queueDragState;
-        queueDragState = null;
-        clearQueueDropIndicators();
-        if (dropInfo) {
-            moveQueueRange(startIndex, endIndex, dropInfo.insertPos);
-        }
+        const finishDrag = () => {
+            window.removeEventListener('pointermove', onPointerMove);
+            window.removeEventListener('pointerup', finishDrag);
+            window.removeEventListener('pointercancel', finishDrag);
+            if (autoScrollRaf !== null) {
+                cancelAnimationFrame(autoScrollRaf);
+                autoScrollRaf = null;
+            }
+            if (!dragActivated) return;
+
+            suppressQueueClickUntil = Date.now() + 120;
+            highlightEl.classList.remove('queue-dragging-live');
+            document.body.classList.remove('queue-reordering');
+
+            const changed = initialQueue && (
+                initialQueue.length !== State.queue.length ||
+                initialQueue.some((p, i) => p !== State.queue[i])
+            );
+            if (changed) {
+                recordQueueUndo('reorder queue', initialQueue, initialIndex, State.queue, State.queueIndex);
+                renderQueue();
+                renderTracks(State.currentTracks);
+            }
+        };
+
+        window.addEventListener('pointermove', onPointerMove);
+        window.addEventListener('pointerup', finishDrag);
+        window.addEventListener('pointercancel', finishDrag);
     });
 }
 
@@ -7693,6 +8730,7 @@ function createQueueTrackElement(item, options = {}) {
     `;
 
     el.addEventListener('click', (e) => {
+        if (Date.now() < suppressQueueClickUntil) return;
         if (e.target.closest('.queue-item-remove')) return;
         playTrackQueue(State.queue, item.originalIndex);
     });
@@ -7713,7 +8751,6 @@ function createQueueTrackElement(item, options = {}) {
     if (allowDrag) {
         attachQueueDragHandlers({
             dragEl: el,
-            dropTargetEl: el,
             highlightEl: el,
             getRange: () => [item.originalIndex, item.originalIndex]
         });
@@ -7813,6 +8850,8 @@ function renderQueue() {
     if (DOM.mobileQueueList) DOM.mobileQueueList.innerHTML = '';
     
     const upcomingStartIndex = npAlbumRun ? (npAlbumRun.runEnd + 1) : (State.queueIndex + 1);
+    DOM.queueList._queueUpcomingStart = upcomingStartIndex;
+    if (DOM.mobileQueueList) DOM.mobileQueueList._queueUpcomingStart = upcomingStartIndex;
     const upcoming = [];
     for (let i = upcomingStartIndex; i < total; i++) {
         upcoming.push({ path: State.queue[i], originalIndex: i });
@@ -7870,6 +8909,7 @@ function renderQueue() {
                 `;
 
                 headerEl.addEventListener('click', (e) => {
+                    if (Date.now() < suppressQueueClickUntil) return;
                     if (e.target.closest('.queue-item-remove')) return;
                     const nextExpanded = !groupEl.classList.contains('expanded');
                     if (nextExpanded) {
@@ -7898,6 +8938,7 @@ function renderQueue() {
                 childrenEl.className = 'queue-album-children' + (isExpanded ? ' expanded' : '');
                 const innerEl = document.createElement('div');
                 innerEl.className = 'queue-album-children-inner';
+                innerEl._queueUpcomingStart = entry.items[0].originalIndex;
                 entry.items.forEach(item => {
                     innerEl.appendChild(createQueueTrackElement(item));
                 });
@@ -7908,10 +8949,8 @@ function renderQueue() {
 
                 attachQueueDragHandlers({
                     dragEl: headerEl,
-                    dropTargetEl: groupEl,
                     highlightEl: groupEl,
-                    getRange: () => [entry.items[0].originalIndex, entry.items[entry.items.length - 1].originalIndex],
-                    isExpandedGroup: () => groupEl.classList.contains('expanded')
+                    getRange: () => [entry.items[0].originalIndex, entry.items[entry.items.length - 1].originalIndex]
                 });
 
                 return groupEl;
@@ -7955,7 +8994,9 @@ function shuffleQueue() {
     State.queue = [...State.queue.slice(0, startIndex), ...upcoming];
     expandedQueueAlbumKeys.clear();
     recordQueueUndo('shuffle queue', beforeQueue, beforeIndex, State.queue, State.queueIndex);
-    renderQueue();
+    animateQueueListFLIP(() => {
+        renderQueue();
+    });
     showNotification('Upcoming queue shuffled.');
 }
 
@@ -7989,7 +9030,9 @@ function removeTrackFromQueue(index) {
         State.queueIndex--;
     }
     recordQueueUndo('remove from queue', beforeQueue, beforeIndex, State.queue, State.queueIndex);
-    renderQueue();
+    animateQueueListFLIP(() => {
+        renderQueue();
+    });
     renderTracks(State.currentTracks);
     showNotification('Track removed from queue.');
 }
@@ -8034,7 +9077,9 @@ function playTrackNext(path) {
     }
     State.queue.splice(State.queueIndex + 1, 0, path);
     recordQueueUndo('play next', beforeQueue, beforeIndex, State.queue, State.queueIndex);
-    renderQueue();
+    animateQueueListFLIP(() => {
+        renderQueue();
+    });
     const meta = State.meta[path];
     showNotification(`Will play "${(meta && meta.title) || path.split('/').pop()}" next.`);
 }
@@ -8050,7 +9095,9 @@ function playTracksNext(paths, title = '') {
     }
     State.queue.splice(State.queueIndex + 1, 0, ...paths);
     recordQueueUndo('play next', beforeQueue, beforeIndex, State.queue, State.queueIndex);
-    renderQueue();
+    animateQueueListFLIP(() => {
+        renderQueue();
+    });
     showNotification(`Will play ${paths.length} track${paths.length === 1 ? '' : 's'} ${title ? `(${title}) ` : ''}next.`);
 }
 
@@ -8080,16 +9127,64 @@ function shuffleAndPlayTracks(tracks, title = '') {
 // ==========================================
 // Context Menu Management
 // ==========================================
+function resolveItemDisplayPath(target) {
+    if (!target || !State.dirHandle) return null;
+    if ((target.type === 'track' || target.type === 'queue') && target.path) {
+        return formatDisplayTrackPath(target.path) || target.path;
+    }
+    if (target.type === 'folder') {
+        const rel = target.path || '';
+        const displayPath = State.libraryPath ? (rel ? `${State.libraryPath}/${rel}` : State.libraryPath) : rel;
+        return displayPath || null;
+    }
+    return null;
+}
+
+async function copyItemPath(target) {
+    const displayPath = resolveItemDisplayPath(target);
+    if (!displayPath) return;
+
+    let copied = false;
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        try {
+            await navigator.clipboard.writeText(displayPath);
+            copied = true;
+        } catch (e) {}
+    }
+
+    if (!copied && document.body) {
+        try {
+            const ta = document.createElement('textarea');
+            ta.value = displayPath;
+            ta.setAttribute('readonly', '');
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            copied = document.execCommand('copy');
+            document.body.removeChild(ta);
+        } catch (e) {}
+    }
+
+    showNotification(copied ? `Copied path: ${displayPath}` : `Location: ${displayPath}`);
+}
+
 function showContextMenu(x, y, target) {
     State.contextMenuTarget = target;
     
+    const folderForAlbums = target.type === 'folder' ? (target.node || (target.title === 'All Tracks' ? State.tree : null)) : null;
+    const canShuffleAlbums = !!(folderForAlbums && hasChildFolders(folderForAlbums) && target.tracks && target.tracks.length > 0);
     const canRename = target.type === 'track' || (target.type === 'folder' && target.node && target.path);
     const canEditMeta = target.type === 'folder' && target.tracks && target.tracks.length > 0;
     const canUploadFolderImage = target.type === 'folder' && target.node && target.path && hasChildFolders(target.node);
     const canRescanMeta = canEditMeta;
     const canUseLocalMeta = canRescanMeta && folderUsesRemoteMeta(target.tracks);
+    const canCopyPath = !!resolveItemDisplayPath(target);
+    if (DOM.cmItemShuffleAlbums) {
+        DOM.cmItemShuffleAlbums.classList.toggle('hidden', !canShuffleAlbums);
+    }
     if (DOM.cmDividerRename) {
-        DOM.cmDividerRename.classList.toggle('hidden', !canRename && !canEditMeta && !canUploadFolderImage && !canRescanMeta && !canUseLocalMeta);
+        DOM.cmDividerRename.classList.toggle('hidden', !canRename && !canEditMeta && !canUploadFolderImage && !canRescanMeta && !canUseLocalMeta && !canCopyPath);
     }
     if (DOM.cmItemRename) {
         DOM.cmItemRename.classList.toggle('hidden', !canRename);
@@ -8105,6 +9200,9 @@ function showContextMenu(x, y, target) {
     }
     if (DOM.cmItemUseLocalMeta) {
         DOM.cmItemUseLocalMeta.classList.toggle('hidden', !canUseLocalMeta);
+    }
+    if (DOM.cmItemCopyPath) {
+        DOM.cmItemCopyPath.classList.toggle('hidden', !canCopyPath);
     }
 
     if (target.type === 'queue') {
@@ -8162,6 +9260,10 @@ function handleContextMenuAction(e) {
             const tracks = target.allTracks || State.currentTracks;
             shuffleAndPlayTracks(tracks, '');
         }
+    } else if (action === 'shuffle-albums') {
+        if (target.type === 'folder' && target.tracks && target.tracks.length > 0) {
+            shuffleAlbums(target.tracks, target.title);
+        }
     } else if (action === 'play-next') {
         if (target.type === 'track') {
             playTrackNext(target.path);
@@ -8200,6 +9302,8 @@ function handleContextMenuAction(e) {
         if (target.type === 'folder') {
             useLocalFolderMetadata(target.node || State.tree, target.node ? null : target.tracks, target.title);
         }
+    } else if (action === 'copy-path') {
+        copyItemPath(target);
     } else if (action === 'remove-queue') {
         if (target.type === 'queue') {
             removeTrackFromQueue(target.index);

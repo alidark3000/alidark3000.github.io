@@ -18,6 +18,7 @@ Ali Player exists so you can listen to and organize a local music folder straigh
 - [`index.html`](./index.html) — App shell, explorer/tracks panes, transport bar, queue drawer, context menu, and `#about-modal`. Loads `jsmediatags` and pre-warms `audio-decode` (`window.audioDecode`) for lossless/ALAC fallback decoding.
 - [`app.js`](./app.js) — Single-file vanilla JS state store (`State`), DOM bindings (`DOM`), IndexedDB persistence, directory traversal, optimistic drag/drop + rename, metadata parsing & online verification, Web Audio waveform rendering, and playback queue.
 - [`style.css`](./style.css) — CSS variable theme (`prefers-color-scheme: dark` default + light mode overrides matching the root site) and responsive mobile view switching (`view-library` / `view-tracks` / `view-queue` / `view-nowplaying`).
+- [`manifest.webmanifest`](./manifest.webmanifest), [`sw.js`](./sw.js), & `icon-*.png` — Installable desktop PWA manifest (`window-controls-overlay`), offline-shell service worker, and app icons.
 - [`../favicon.svg`](../favicon.svg) — Shared site favicon.
 - [`AGENTS.md`](./AGENTS.md) & [`CHANGELOG.md`](./CHANGELOG.md) — Agent operating instructions and session changelog.
 
@@ -29,6 +30,7 @@ Ali Player exists so you can listen to and organize a local music folder straigh
 - **Parent / container folders keep their disk name**: Any folder containing child folders with tracks (or containing zero direct audio files) **must** display `node.name`. Never overwrite genre/artist parent folders (e.g., `grunge`, `pop`, `nirvana`) with metadata from one nested album (`getFolderDisplayParts` enforces this guard).
 - **Leaf album folders use album metadata**: Only folders whose children are direct tracks adopt album metadata titles (`getFolderDisplayParts`), displaying the resolved album title directly (`authoritativeAlbum` when active or local `album`) in both the sidebar and `#tracks-pane-title` without prepending artist names.
 - **Sidebar covers (`50px`) & visibility toggle**: Sidebar folder/album rows render 50×50px cover thumbnails (`.tree-thumbnail` / `.tree-thumbnail-placeholder`), toggled on or off via `#btn-toggle-sidebar-covers` and persisted in `localStorage` (`baseplayer_show_sidebar_covers`).
+- **Closest-parent artwork fallback**: When a child folder has no local cover, embedded track art, or discovered remote artwork, `getEffectiveNodeArt()` and `getArtworkForTrack()` fall back dynamically to the closest ancestor folder with its own direct artwork (`getClosestParentArt()` / `getDirectNodeArt()`), never copying parent art into child metadata or borrowing sibling album covers.
 
 ### Tracks Pane Header & Now Playing View
 - `#tracks-pane` header shows:
@@ -44,6 +46,7 @@ Ali Player exists so you can listen to and organize a local music folder straigh
 - Actual File System Access operations are serialized through a single FIFO promise chain (`enqueueDiskSync`) and warn on `beforeunload` while `pendingDiskOps > 0`.
 - **Use native move/rename when possible**: `moveFileOnDisk` and `moveDirectoryOnDisk` prefer Chromium's native `handle.move(...)` (including recursively inside `moveDirectoryContentsRecursive`) instead of copy-then-delete, falling back to stream copy only when native `.move` is unavailable.
 - Do not call full-tree re-scans while typing or immediately after every move; refresh moved handles selectively (`refreshSubtreeHandlesFromDisk`) so nested moves keep valid handles.
+- **Automatic live disk watching**: `startDiskLibraryWatcher` attaches a recursive `FileSystemObserver` (when supported) backed by `focus`/`visibilitychange` and lightweight periodic checks (`syncLibraryFromDisk`) to reflect external additions, deletions, moves/renames, modified tracks, and local cover changes without reloading—suppressing internal writes (`suppressExternalDiskSync`, `isIgnoredObserverFileName`) and skipping DOM updates whenever nothing changed.
 
 ### Storage, Disk Persistence (`baseplayer_meta.json`) & Swap File Hygiene
 - **Disk source of truth + IndexedDB speed cache**: Metadata saves to `baseplayer_meta.json` inside the root music folder (so edits, tags, and waveforms survive clearing browser cache or switching machines), paired with `BasePlayerDB` v2 (`handles` + `meta_cache`) for fast loads. On startup, `loadLibrary` merges `loadFolderMetaFile` and `loadLocalMetaCache` using file modification timestamps (`baseplayer_disk_meta_mtime_*`).
