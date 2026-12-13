@@ -36,9 +36,21 @@
                         </div>
                         <div class="app-brand-actions">
                             <a href="https://alidark.com" class="app-brand-link" target="_blank" rel="noopener">alidark.com</a>
-                            <button id="btn-open-folder" class="btn-icon brand-open-btn" type="button" title="Open Folder" aria-label="Open Folder">
-                                <i class="fa-regular fa-folder-open"></i>
-                            </button>
+                            <div class="brand-folder-menu-wrap">
+                                <button id="btn-open-folder" class="btn-icon brand-open-btn" type="button" title="Library folder options" aria-label="Library folder options" aria-haspopup="menu" aria-expanded="false">
+                                    <i class="fa-regular fa-folder-open"></i>
+                                </button>
+                                <div id="open-folder-dropdown" class="context-menu brand-folder-dropdown hidden" role="menu">
+                                    <button id="menu-open-new-folder" class="context-menu-item" type="button" role="menuitem">
+                                        <i class="fa-regular fa-folder-open"></i>
+                                        <span>Open New Folder</span>
+                                    </button>
+                                    <button id="menu-unload-folder" class="context-menu-item danger" type="button" role="menuitem" disabled>
+                                        <i class="fa-solid fa-eject"></i>
+                                        <span>Unload Folder</span>
+                                    </button>
+                                </div>
+                            </div>
                         </div>
                     </div>
                     <div id="tree-container" class="scrollable">
@@ -88,13 +100,23 @@
                         </div>
                     </div>
                     <div id="tracks-container" class="scrollable">
-                        <table id="tracks-table">
+                        <table id="tracks-table" class="hidden">
                             <tbody id="tracks-tbody">
                                 <!-- Tracks injected here -->
                             </tbody>
                         </table>
                         <div id="tracks-empty-state" class="empty-state">
-                            <p>Select a folder in the Explorer to view tracks.</p>
+                            <div id="tracks-intro-pane" class="tracks-intro-pane hidden">
+                                <button id="btn-tracks-open-library" class="tracks-open-hero" type="button">
+                                    <i class="fa-regular fa-folder-open"></i>
+                                    <span class="tracks-open-hero-title">Open Library</span>
+                                    <span class="tracks-open-hero-sub">Choose your music folder to start listening</span>
+                                </button>
+                                <p class="tracks-intro-disclaimer">
+                                    ali player generally reads your files without writing, but renaming or moving a folder in your library will make changes on disk. editing metadata will overwrite your local metadata. if you're not sure about this, load up a copy of your music library or ensure you're backed up for now. for more info see the <a href="PLAYER.md" target="_blank" rel="noopener noreferrer">comprehensive function overview</a>
+                                </p>
+                            </div>
+                            <p id="tracks-empty-hint" class="hidden">Select a folder in the Explorer to view tracks.</p>
                         </div>
                     </div>
                 </div>

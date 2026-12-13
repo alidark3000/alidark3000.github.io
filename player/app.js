@@ -218,6 +218,9 @@ const DOM = {
     explorerPane: document.getElementById('explorer-pane'),
     btnToggleSidebarCovers: document.getElementById('btn-toggle-sidebar-covers'),
     btnOpen: document.getElementById('btn-open-folder'),
+    openFolderDropdown: document.getElementById('open-folder-dropdown'),
+    menuOpenNewFolder: document.getElementById('menu-open-new-folder'),
+    menuUnloadFolder: document.getElementById('menu-unload-folder'),
     libraryFolderName: document.getElementById('library-folder-name'),
     treeContainer: document.getElementById('tree-container'),
     treeRoot: document.getElementById('tree-root'),
@@ -232,8 +235,12 @@ const DOM = {
     tracksPaneFolder: document.getElementById('tracks-pane-folder'),
     tracksPaneArtist: document.getElementById('tracks-pane-artist'),
     currentFolderLabel: document.getElementById('current-folder-label'),
+    tracksTable: document.getElementById('tracks-table'),
     tracksTbody: document.getElementById('tracks-tbody'),
     tracksEmpty: document.getElementById('tracks-empty-state'),
+    tracksIntroPane: document.getElementById('tracks-intro-pane'),
+    btnTracksOpenLibrary: document.getElementById('btn-tracks-open-library'),
+    tracksEmptyHint: document.getElementById('tracks-empty-hint'),
     btnPlayAll: document.getElementById('btn-play-all'),
     btnShuffleAll: document.getElementById('btn-shuffle-all'),
     btnShuffleAlbums: document.getElementById('btn-shuffle-albums'),
@@ -364,6 +371,21 @@ async function saveDirectoryHandle(handle) {
     } catch (e) {
         console.warn('Could not save directory handle to IndexedDB', e);
     }
+}
+
+async function clearSavedDirectoryHandle() {
+    try {
+        const db = await getDB();
+        await new Promise((resolve, reject) => {
+            const tx = db.transaction(DB_STORE_HANDLES, 'readwrite');
+            tx.objectStore(DB_STORE_HANDLES).delete('lastDirHandle');
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+        });
+    } catch (e) {
+        console.warn('Could not clear directory handle from IndexedDB', e);
+    }
+    localStorage.removeItem('baseplayer_last_dir_name');
 }
 
 async function getSavedDirectoryHandle() {
@@ -966,7 +988,26 @@ function initInsetScrollbars() {
 // Initialization
 // ==========================================
 document.addEventListener('DOMContentLoaded', async () => {
-    DOM.btnOpen.addEventListener('click', handleOpenFolder);
+    DOM.btnOpen.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleOpenFolderDropdown();
+    });
+    if (DOM.menuOpenNewFolder) {
+        DOM.menuOpenNewFolder.addEventListener('click', () => {
+            closeOpenFolderDropdown();
+            handleOpenFolder();
+        });
+    }
+    if (DOM.menuUnloadFolder) {
+        DOM.menuUnloadFolder.addEventListener('click', async () => {
+            closeOpenFolderDropdown();
+            await unloadLibraryFolder();
+        });
+    }
+    if (DOM.btnTracksOpenLibrary) {
+        DOM.btnTracksOpenLibrary.addEventListener('click', handleOpenFolder);
+    }
+    updateFolderDropdownState();
     initInsetScrollbars();
 
     const applySidebarCoversVisibility = (show) => {
@@ -1100,6 +1141,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (!DOM.contextMenu.contains(e.target)) {
             hideContextMenu();
         }
+        if (DOM.openFolderDropdown && !e.target.closest('.brand-folder-menu-wrap')) {
+            closeOpenFolderDropdown();
+        }
         if (expandedQueueAlbumKeys.size > 0 && !e.target.closest('.queue-album-group')) {
             collapseAllQueueAlbumGroups(null);
         }
@@ -1125,6 +1169,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         if (e.key === 'Escape') {
             hideContextMenu();
+            closeOpenFolderDropdown();
             collapseAllQueueAlbumGroups(null);
             if (DOM.aboutModal && !DOM.aboutModal.classList.contains('hidden')) {
                 DOM.aboutModal.classList.add('hidden');
@@ -1292,8 +1337,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
     });
 
-    // Auto-reopen last folder if available
+    // Auto-reopen last folder if available, then sync empty library hero visibility cleanly without a 1-frame flash
     await checkLastOpenedFolder();
+    syncEmptyLibraryState();
+    updateFolderDropdownState();
 });
 
 // Mobile View Controller (Library, Tracks, Now Playing)
@@ -1328,6 +1375,120 @@ function setMobileView(view) {
 
 let pendingGestureResumeCleanup = null;
 
+let librarySessionId = 0;
+
+function updateFolderDropdownState() {
+    if (DOM.menuUnloadFolder) {
+        DOM.menuUnloadFolder.disabled = !State.dirHandle;
+    }
+    if (DOM.btnOpen) {
+        DOM.btnOpen.title = State.dirHandle ? 'Library folder options' : 'Open Folder';
+    }
+}
+
+function closeOpenFolderDropdown() {
+    if (DOM.openFolderDropdown) {
+        DOM.openFolderDropdown.classList.add('hidden');
+    }
+    if (DOM.btnOpen) {
+        DOM.btnOpen.setAttribute('aria-expanded', 'false');
+    }
+}
+
+function toggleOpenFolderDropdown() {
+    if (!State.dirHandle || !DOM.openFolderDropdown) {
+        closeOpenFolderDropdown();
+        handleOpenFolder();
+        return;
+    }
+    updateFolderDropdownState();
+    const isHidden = DOM.openFolderDropdown.classList.toggle('hidden');
+    if (DOM.btnOpen) {
+        DOM.btnOpen.setAttribute('aria-expanded', isHidden ? 'false' : 'true');
+    }
+}
+
+function syncEmptyLibraryState() {
+    const hasLibrary = !!State.dirHandle;
+    if (DOM.tracksIntroPane) {
+        DOM.tracksIntroPane.classList.toggle('hidden', hasLibrary);
+    } else if (DOM.btnTracksOpenLibrary) {
+        DOM.btnTracksOpenLibrary.classList.toggle('hidden', hasLibrary);
+    }
+    if (DOM.tracksEmptyHint) {
+        DOM.tracksEmptyHint.classList.toggle('hidden', !hasLibrary);
+    }
+}
+
+function revokeTreeArtUrls(node) {
+    if (!node) return;
+    if (node.artUrl && typeof node.artUrl === 'string' && node.artUrl.startsWith('blob:')) {
+        try { URL.revokeObjectURL(node.artUrl); } catch (e) {}
+    }
+    node.artUrl = null;
+    for (const k in (node.children || {})) {
+        revokeTreeArtUrls(node.children[k]);
+    }
+}
+
+async function unloadLibraryFolder() {
+    clearPendingGestureResume();
+    librarySessionId++;
+    waveformPrewarmToken++;
+    if (waveformPrewarmTimer) {
+        clearTimeout(waveformPrewarmTimer);
+        waveformPrewarmTimer = null;
+    }
+
+    try {
+        await flushMetaSaves({ disk: Boolean(State.dirHandle && folderMetaDiskDirty) });
+    } catch (e) {}
+
+    if (DOM.reopenCard) DOM.reopenCard.classList.add('hidden');
+    revokeTreeArtUrls(State.tree);
+    for (const cached of State.decodedCache.values()) {
+        const cachedUrl = (cached && typeof cached === 'object') ? cached.url : cached;
+        if (cachedUrl && typeof cachedUrl === 'string' && cachedUrl.startsWith('blob:')) {
+            try { URL.revokeObjectURL(cachedUrl); } catch (e) {}
+        }
+    }
+    State.decodedCache.clear();
+
+    State.dirHandle = null;
+    State.libraryPath = '';
+    State.files.clear();
+    State.tree = { name: '', path: '', children: {}, files: [], images: [], artUrl: null };
+    State.meta = {};
+    State.currentTracks = [];
+    State.currentFolderPath = null;
+    undoStack = [];
+    redoStack = [];
+    dirtyMetaPaths.clear();
+    deletedMetaPaths.clear();
+    folderMetaDiskDirty = false;
+    lastSavedFolderMetaHash = '';
+    if (diskMetaSaveTimer) {
+        clearTimeout(diskMetaSaveTimer);
+        diskMetaSaveTimer = null;
+    }
+
+    await clearSavedDirectoryHandle();
+
+    if (DOM.libraryFolderName) DOM.libraryFolderName.textContent = '';
+    if (DOM.treeRoot) DOM.treeRoot.innerHTML = '';
+    if (DOM.treeEmpty) DOM.treeEmpty.style.display = 'flex';
+    if (DOM.currentFolderLabel) DOM.currentFolderLabel.textContent = '';
+    if (DOM.btnPlayAll) DOM.btnPlayAll.disabled = true;
+    if (DOM.btnShuffleAll) DOM.btnShuffleAll.disabled = true;
+    if (DOM.btnShuffleAlbums) DOM.btnShuffleAlbums.disabled = true;
+
+    updateTracksPaneHeader('');
+    updateFolderDropdownState();
+    await applyQueueSnapshot([], -1);
+    renderTracks([]);
+    showNotification('Library folder unloaded.');
+}
+
 function clearPendingGestureResume() {
     if (pendingGestureResumeCleanup) {
         pendingGestureResumeCleanup();
@@ -1343,7 +1504,18 @@ async function openLibraryHandle(handle, statusText = 'Loading library...') {
     if (DOM.libraryFolderName) DOM.libraryFolderName.textContent = handle.name;
     DOM.treeEmpty.style.display = 'none';
     DOM.treeRoot.innerHTML = `<div class="tree-item"><i class="fa-solid fa-spinner fa-spin"></i> ${escapeHtml(statusText)}</div>`;
-    await loadLibrary(handle);
+    try {
+        await loadLibrary(handle);
+    } catch (err) {
+        State.dirHandle = null;
+        State.libraryPath = '';
+        if (DOM.libraryFolderName) DOM.libraryFolderName.textContent = '';
+        DOM.treeRoot.innerHTML = '';
+        DOM.treeEmpty.style.display = 'flex';
+        updateFolderDropdownState();
+        syncEmptyLibraryState();
+        throw err;
+    }
 }
 
 async function checkLastOpenedFolder() {
@@ -1387,7 +1559,7 @@ async function checkLastOpenedFolder() {
         const triggerReopen = async (e) => {
             if (resuming) return;
             if (e && e.target) {
-                if (e.target.closest('#btn-open-folder') || e.target.closest('#btn-about-modal') || e.target.closest('#about-modal')) {
+                if (e.target.closest('#btn-open-folder') || e.target.closest('#open-folder-dropdown') || e.target.closest('#tracks-intro-pane') || e.target.closest('#btn-tracks-open-library') || e.target.closest('#btn-about-modal') || e.target.closest('#about-modal')) {
                     return;
                 }
             }
@@ -1453,7 +1625,11 @@ function formatBytes(bytes) {
 // ==========================================
 // File System & Indexing
 // ==========================================
+let isOpeningFolderPicker = false;
+
 async function handleOpenFolder() {
+    if (isOpeningFolderPicker) return;
+    isOpeningFolderPicker = true;
     try {
         const dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
         clearPendingGestureResume();
@@ -1468,19 +1644,32 @@ async function handleOpenFolder() {
         await saveDirectoryHandle(dirHandle);
         await loadLibrary(dirHandle);
     } catch (err) {
-        console.error(err);
-        if (err.name !== 'AbortError') {
+        if (err && err.name !== 'AbortError') {
+            State.dirHandle = null;
+            State.libraryPath = '';
+            if (DOM.libraryFolderName) DOM.libraryFolderName.textContent = '';
+            if (DOM.treeRoot) DOM.treeRoot.innerHTML = '';
+            if (DOM.treeEmpty) DOM.treeEmpty.style.display = 'flex';
+            updateFolderDropdownState();
+            syncEmptyLibraryState();
+            console.error(err);
             showNotification('Failed to open folder: ' + err.message, true);
         }
+    } finally {
+        isOpeningFolderPicker = false;
     }
 }
 
 async function loadLibrary(dirHandle) {
+    const sessionId = ++librarySessionId;
+    void sessionId;
     undoStack = [];
     redoStack = [];
     State.files.clear();
     State.tree = { name: dirHandle.name, path: '', children: {}, files: [], images: [], artUrl: null, handle: dirHandle };
     State.meta = {};
+    updateFolderDropdownState();
+    syncEmptyLibraryState();
     dirtyMetaPaths.clear();
     deletedMetaPaths.clear();
     folderMetaDiskDirty = false;
@@ -1786,14 +1975,18 @@ async function parseLocalTrackTags(path, handle, meta, force = false) {
 }
 
 async function processMetadataQueue() {
+    const sessionId = librarySessionId;
     for (const [path, handle] of State.files.entries()) {
+        if (sessionId !== librarySessionId) return;
         const meta = State.meta[path];
         if (!meta) continue;
         const changed = await parseLocalTrackTags(path, handle, meta, false);
+        if (sessionId !== librarySessionId) return;
         if (changed) {
             queueMetaSave(path);
         }
     }
+    if (sessionId !== librarySessionId) return;
     
     await flushMetaSaves();
     if (DOM.treeRoot && !DOM.treeRoot.querySelector('.inline-rename-input')) {
@@ -3431,6 +3624,7 @@ const GENRE_CATEGORY_FOLDERS = new Set([
 
 // Batch resolve and cache artwork for all album folders missing art
 async function resolveMissingFolderArtwork(rootNode = State.tree, forceRefresh = false) {
+    const sessionId = librarySessionId;
     const foldersToProcess = [];
     function collectFolders(node) {
         if (!node) return;
@@ -3444,6 +3638,7 @@ async function resolveMissingFolderArtwork(rootNode = State.tree, forceRefresh =
     collectFolders(rootNode || State.tree);
 
     for (const folder of foldersToProcess) {
+        if (sessionId !== librarySessionId) return;
         // If folder already has local artUrl, or all tracks have artworkUrl, skip
         let hasArt = !!folder.artUrl;
         if (!hasArt) {
@@ -3851,6 +4046,23 @@ function updateTracksPaneHeader(pathOverride = null) {
     const artistEl = DOM.tracksPaneArtist || document.getElementById('tracks-pane-artist');
     const coverEl = DOM.tracksHeaderCover || document.getElementById('tracks-header-cover');
     if (!titleEl) return;
+
+    if (!State.dirHandle) {
+        if (coverEl) {
+            coverEl.classList.add('hidden');
+            coverEl.removeAttribute('src');
+        }
+        if (folderEl) {
+            folderEl.textContent = '';
+            folderEl.classList.add('hidden');
+        }
+        if (artistEl) {
+            artistEl.textContent = '';
+            artistEl.classList.add('hidden');
+        }
+        titleEl.innerHTML = '<i class="fa-solid fa-music"></i> Tracks';
+        return;
+    }
 
     if (!folderPath || folderPath === '__all__') {
         if (coverEl) {
@@ -6328,11 +6540,14 @@ function createTracklistAlbumDividerRow(folderPath, groupCount, allPaths, firstT
 
 function renderTracks(paths) {
     DOM.tracksTbody.innerHTML = '';
+    syncEmptyLibraryState();
     
     if (paths.length === 0) {
+        if (DOM.tracksTable) DOM.tracksTable.classList.add('hidden');
         DOM.tracksEmpty.style.display = 'flex';
         return;
     }
+    if (DOM.tracksTable) DOM.tracksTable.classList.remove('hidden');
     DOM.tracksEmpty.style.display = 'none';
 
     const showAlbumDividers = shouldShowTracklistAlbumDividers();
