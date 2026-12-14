@@ -159,7 +159,7 @@ body {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding: 60px 60px 14px 60px;
+    padding: 10% 10% 14px 10%;
     margin-bottom: 0;
 }
 
@@ -249,7 +249,7 @@ body {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding: 60px 60px 20px 60px;
+    padding: 10% 10% 20px 10%;
     border-bottom: none;
     height: auto;
 }
@@ -642,8 +642,8 @@ button:disabled {
 
 /* Tree View */
 #tree-container {
-    --tree-pad-right: 60px;
-    padding: 10px 0 60px 60px;
+    --tree-pad-right: 10%;
+    padding: 10px 0 10% 10%;
     overflow-x: hidden;
 }
 #explorer-empty-state {
@@ -831,7 +831,7 @@ button:disabled {
 
 /* Tracks Table */
 #tracks-container {
-    padding: 0 60px 60px 60px;
+    padding: 0 10% 10% 10%;
     background-color: var(--bg-tracks);
 }
 
@@ -988,7 +988,7 @@ tbody tr td:last-child {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    padding: 8px 60px 0 60px;
+    padding: 8px 10% 0 10%;
     justify-content: center;
     gap: 0 22px;
     flex-shrink: 0;
@@ -1283,7 +1283,7 @@ tbody tr td:last-child {
     width: 100%;
     min-width: 0;
     margin-inline: 0;
-    padding: 28px 0 30px 0;
+    padding: 28px 0 10% 0;
     gap: 10px;
     font-size: 0.8rem;
     font-variant-numeric: tabular-nums;
@@ -1520,21 +1520,21 @@ tbody tr td:last-child {
 }
 
 .queue-content {
-    padding: 7px 60px 60px 60px;
+    padding: 7px 10% 10% 10%;
 }
 
 .queue-np-showcase {
     display: flex;
     flex-direction: column;
     flex-shrink: 0;
-    padding-top: 60px;
+    padding-top: 10%;
     border-bottom: none;
     background-color: var(--bg-pane);
 }
 
 .queue-np-cover {
     width: 100%;
-    max-width: min(300px, calc(100% - 120px));
+    max-width: min(300px, 80%);
     height: auto;
     max-height: 360px;
     margin: 14px auto 12px auto;
@@ -1549,7 +1549,7 @@ tbody tr td:last-child {
     flex-direction: column;
     align-items: center;
     text-align: center;
-    padding: 0 60px 0 60px;
+    padding: 0 10% 0 10%;
     min-width: 0;
 }
 

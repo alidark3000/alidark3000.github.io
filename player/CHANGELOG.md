@@ -7,6 +7,7 @@
 
 ## v1.0.3 (2026-12-13)
 
+- **Proportional `10%` Outer Padding & Scrubber Spacing:** Replaced `60px` desktop outer view paddings across the sidebar, tracks pane, player bar, and queue panel with a flat `10%`, and increased `.scrubber-container` bottom padding to `10%`.
 - **Installable Desktop PWA & Window Controls Overlay:** Added [`manifest.webmanifest`](manifest.webmanifest) with `window-controls-overlay` (`display_override`), offline-shell [`sw.js`](sw.js), and PNG app icons (`icon-180.png`, `icon-192.png`, `icon-512.png`), plus a draggable `#pwa-titlebar-drag` strip and `env(titlebar-area-*)` positioning so the installed desktop app paints smoothly into the windowed title bar while keeping corner buttons clear of OS controls.
 - **Top-Left Fullscreen Mode Toggle:** Added a fixed fullscreen toggle icon button (`#btn-fullscreen`) at top-left (`10px`, `10px`) supporting the Fullscreen API (with Safari `webkit*` fallback) and syncing its expand/compress icon and active state on `fullscreenchange`.
 - **Automatic Live Disk Library Sync:** External filesystem changes inside the open library folder (adding, deleting, renaming, moving, or editing audio files, folders, and cover images on disk) now sync automatically into the sidebar, tracklist, artwork, metadata, and queue without reloading the page—using `FileSystemObserver` when supported alongside window `focus`/`visibilitychange` and lightweight periodic fallback checks, while ignoring internal `baseplayer_meta.json`/swap writes and preserving playback, scroll, and expanded folders.
