@@ -1,5 +1,5 @@
 // Ali Player - Core Logic
-const APP_VERSION = 'v1.0.3';
+const APP_VERSION = 'v1.0.4';
 
 const AUDIO_EXTS = ['.mp3', '.m4a', '.m4v', '.alac', '.flac', '.wav', '.ogg', '.aac', '.opus', '.caf'];
 const IMAGE_EXTS = ['.jpg', '.jpeg', '.png', '.webp'];
@@ -17,7 +17,7 @@ const State = {
     audioContext: null,
     decodedCache: new Map(), // path -> ObjectURL
     contextMenuTarget: null, // { type: 'track'|'folder'|'queue', data: ... }
-    mobileView: 'library', // 'library' | 'tracks' | 'queue' | 'nowplaying'
+    activeDeckView: 'tracks', // 'library' | 'tracks' | 'queue' (used below 1000px)
     dragPayload: null // { type: 'track'|'folder', path: string }
 };
 
@@ -216,8 +216,9 @@ let isDecodingFallback = false;
 // DOM Elements
 const DOM = {
     appContainer: document.getElementById('app-container'),
-    workspaceLeft: document.getElementById('workspace-left'),
     explorerPane: document.getElementById('explorer-pane'),
+    tracksPane: document.getElementById('tracks-pane'),
+    responsiveNav: document.getElementById('responsive-nav'),
     btnFullscreen: document.getElementById('btn-fullscreen'),
     btnToggleSidebarCovers: document.getElementById('btn-toggle-sidebar-covers'),
     btnOpen: document.getElementById('btn-open-folder'),
@@ -250,19 +251,10 @@ const DOM = {
     
     // Queue Drawer
     queueDrawer: document.getElementById('queue-drawer'),
-    btnQueue: document.getElementById('btn-queue'),
     btnShuffleQueue: document.getElementById('btn-shuffle-queue'),
     btnClearQueue: document.getElementById('btn-clear-queue'),
     queueNowPlaying: document.getElementById('queue-now-playing'),
     queueList: document.getElementById('queue-list'),
-
-    // Mobile Navigation & Combined Queue
-    mobileNav: document.getElementById('mobile-nav'),
-    mobileCombinedQueue: document.getElementById('mobile-combined-queue'),
-    mobileQueueBadge: document.getElementById('mobile-queue-badge'),
-    mobileQueueList: document.getElementById('mobile-queue-list'),
-    btnMobileShuffleQueue: document.getElementById('btn-mobile-shuffle-queue'),
-    btnMobileClearQueue: document.getElementById('btn-mobile-clear-queue'),
     
     // Context Menu
     contextMenu: document.getElementById('context-menu'),
@@ -883,9 +875,7 @@ function audioBufferToWav(buffer) {
 
 function initInsetScrollbars() {
     const targets = new Set([
-        ...document.querySelectorAll('.scrollable'),
-        document.getElementById('mobile-queue-list'),
-        document.getElementById('player-pane')
+        ...document.querySelectorAll('.scrollable')
     ].filter(Boolean));
 
     targets.forEach((el) => {
@@ -950,8 +940,13 @@ function initInsetScrollbars() {
         };
 
         el.addEventListener('scroll', showOnScroll, { passive: true });
+        let resizeRaf = null;
         window.addEventListener('resize', () => {
-            if (track.classList.contains('visible')) update();
+            if (!track.classList.contains('visible') || resizeRaf !== null) return;
+            resizeRaf = requestAnimationFrame(() => {
+                resizeRaf = null;
+                if (track.classList.contains('visible')) update();
+            });
         }, { passive: true });
 
         thumb.addEventListener('mouseenter', () => {
@@ -991,6 +986,59 @@ function initInsetScrollbars() {
     });
 }
 
+function initOverlayHeaderOffsets() {
+    const mappings = [
+        ['#explorer-pane > .app-brand-header', '#explorer-pane', '#tree-container', '--explorer-header-h'],
+        ['#tracks-pane > .pane-header', '#tracks-pane', '#tracks-container', '--tracks-header-h'],
+        ['#queue-np-showcase', '#queue-drawer', '.queue-content', '--queue-header-h']
+    ];
+
+    const targets = mappings
+        .map(([headerSel, hostSel, scrollerSel, cssVar]) => ({
+            header: document.querySelector(headerSel),
+            host: document.querySelector(hostSel),
+            scroller: document.querySelector(scrollerSel),
+            cssVar
+        }))
+        .filter(item => item.header && item.host);
+
+    const syncScrollBorder = ({ header, scroller }) => {
+        if (!scroller) return;
+        header.classList.toggle('has-scrolled-under', scroller.scrollTop > 2);
+    };
+
+    const syncAll = () => {
+        targets.forEach((item) => {
+            const h = Math.ceil(item.header.getBoundingClientRect().height);
+            item.host.style.setProperty(item.cssVar, `${h}px`);
+            syncScrollBorder(item);
+        });
+    };
+
+    syncAll();
+
+    targets.forEach((item) => {
+        if (item.scroller) {
+            item.scroller.addEventListener('scroll', () => syncScrollBorder(item), { passive: true });
+        }
+    });
+
+    if (typeof ResizeObserver === 'function') {
+        const ro = new ResizeObserver((entries) => {
+            for (const entry of entries) {
+                const match = targets.find(t => t.header === entry.target);
+                if (match) {
+                    const h = Math.ceil(match.header.getBoundingClientRect().height);
+                    match.host.style.setProperty(match.cssVar, `${h}px`);
+                }
+            }
+        });
+        targets.forEach(({ header }) => ro.observe(header));
+    }
+
+    window.addEventListener('resize', syncAll, { passive: true });
+}
+
 // ==========================================
 // Initialization
 // ==========================================
@@ -1016,6 +1064,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     updateFolderDropdownState();
     initInsetScrollbars();
+    initOverlayHeaderOffsets();
 
     const applySidebarCoversVisibility = (show) => {
         if (DOM.explorerPane) {
@@ -1166,11 +1215,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     // Queue Drawer Events
-    let queueUserOverridden = false;
-    DOM.btnQueue.addEventListener('click', () => {
-        queueUserOverridden = true;
-        toggleQueueDrawer();
-    });
     if (DOM.btnShuffleQueue) DOM.btnShuffleQueue.addEventListener('click', shuffleQueue);
     if (DOM.btnClearQueue) DOM.btnClearQueue.addEventListener('click', clearQueue);
     if (DOM.btnQueueMetaInfo && DOM.queueNpMetaPanel) {
@@ -1180,7 +1224,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             DOM.btnQueueMetaInfo.setAttribute('aria-expanded', expanded ? 'true' : 'false');
         });
     }
-    setQueueDrawerOpen(window.innerWidth >= 1200);
+    renderQueue();
 
     if (typeof ResizeObserver !== 'undefined' && DOM.waveformCanvas && DOM.waveformCanvas.parentElement) {
         const waveformResizeObserver = new ResizeObserver(() => {
@@ -1345,51 +1389,30 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
     }
 
-    // Window resize listener to sync player pane mount and recompute waveform canvas dimensions
+    // Window resize listener: hide floating scrollbars across breakpoint & recompute waveform canvas dimensions
+    let resizeFrameId = null;
+    let wasNarrowDeck = window.innerWidth < NARROW_DECK_BREAKPOINT;
     window.addEventListener('resize', () => {
-        if (window.innerWidth > 768 && !queueUserOverridden) {
-            setQueueDrawerOpen(window.innerWidth >= 1200);
-        } else {
-            syncPlayerPaneMount();
+        const isNarrowDeck = window.innerWidth < NARROW_DECK_BREAKPOINT;
+        if (isNarrowDeck !== wasNarrowDeck) {
+            wasNarrowDeck = isNarrowDeck;
+            document.querySelectorAll('.inset-scrollbar-track.visible').forEach(el => el.classList.remove('visible'));
         }
-        if (State.queueIndex !== -1 && State.queue[State.queueIndex]) {
-            const path = State.queue[State.queueIndex];
-            const meta = State.meta[path];
-            if (meta && meta.waveform && Array.isArray(meta.waveform) && meta.waveform.length > 0) {
-                drawWaveform(meta.waveform);
+        if (resizeFrameId !== null) return;
+        resizeFrameId = requestAnimationFrame(() => {
+            resizeFrameId = null;
+            if (State.queueIndex !== -1 && State.queue[State.queueIndex]) {
+                const path = State.queue[State.queueIndex];
+                const meta = State.meta[path];
+                if (meta && meta.waveform && Array.isArray(meta.waveform) && meta.waveform.length > 0) {
+                    drawWaveform(meta.waveform);
+                }
             }
-        }
+        });
     });
 
-    // Mobile Navigation & View Switching
-    if (DOM.appContainer) {
-        DOM.appContainer.classList.add('view-library');
-    }
-    
-    if (DOM.mobileNav) {
-        DOM.mobileNav.addEventListener('click', (e) => {
-            const btn = e.target.closest('.mobile-nav-btn');
-            if (btn && btn.dataset.view) {
-                setMobileView(btn.dataset.view);
-            }
-        });
-    }
-
-    const playerInfoEl = document.querySelector('.player-info');
-    if (playerInfoEl) {
-        playerInfoEl.addEventListener('click', () => {
-            if (window.innerWidth <= 768) {
-                setMobileView('nowplaying');
-            }
-        });
-    }
-
-    if (DOM.btnMobileShuffleQueue) {
-        DOM.btnMobileShuffleQueue.addEventListener('click', shuffleQueue);
-    }
-    if (DOM.btnMobileClearQueue) {
-        DOM.btnMobileClearQueue.addEventListener('click', clearQueue);
-    }
+    // Narrow-viewport (< 1000px) vertically stacked sliding deck navigation
+    initNarrowDeckNavigation();
 
     // Ensure playback continuity when device is locked or app loses focus
     document.addEventListener('visibilitychange', () => {
@@ -1412,34 +1435,139 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 });
 
-// Mobile View Controller (Library, Tracks, Now Playing)
-function setMobileView(view) {
-    State.mobileView = view;
+const NARROW_DECK_BREAKPOINT = 1000;
+const DECK_VIEWS = ['library', 'tracks', 'queue'];
+
+function setActiveDeckView(view) {
+    if (!DECK_VIEWS.includes(view)) return;
+    State.activeDeckView = view;
     if (!DOM.appContainer) return;
-    
-    DOM.appContainer.classList.remove('view-library', 'view-tracks', 'view-queue', 'view-nowplaying');
-    DOM.appContainer.classList.add(`view-${view}`);
-    
-    if (DOM.mobileNav) {
-        DOM.mobileNav.querySelectorAll('.mobile-nav-btn').forEach(btn => {
-            if (btn.dataset.view === view) {
-                btn.classList.add('active');
+
+    DOM.appContainer.classList.remove('deck-active-library', 'deck-active-tracks', 'deck-active-queue');
+    DOM.appContainer.classList.add(`deck-active-${view}`);
+    document.querySelectorAll('.inset-scrollbar-track.visible').forEach(el => el.classList.remove('visible'));
+
+    if (DOM.responsiveNav) {
+        DOM.responsiveNav.querySelectorAll('.responsive-nav-btn[data-deck-view]').forEach(btn => {
+            const isActive = btn.dataset.deckView === view;
+            btn.classList.toggle('active', isActive);
+            if (isActive) {
+                btn.setAttribute('aria-current', 'page');
             } else {
-                btn.classList.remove('active');
+                btn.removeAttribute('aria-current');
             }
         });
     }
-    
-    // Recalculate waveform canvas dimensions after view transition
-    setTimeout(() => {
-        if (State.queueIndex !== -1 && State.queue[State.queueIndex]) {
-            const path = State.queue[State.queueIndex];
-            const meta = State.meta[path];
-            if (meta && meta.waveform && Array.isArray(meta.waveform) && meta.waveform.length > 0) {
-                drawWaveform(meta.waveform);
-            }
+
+    if (view === 'queue' && State.queueIndex !== -1 && State.queue[State.queueIndex]) {
+        const path = State.queue[State.queueIndex];
+        const meta = State.meta[path];
+        if (meta && meta.waveform && Array.isArray(meta.waveform) && meta.waveform.length > 0) {
+            requestAnimationFrame(() => drawWaveform(meta.waveform));
         }
-    }, 60);
+    }
+}
+
+function initNarrowDeckNavigation() {
+    setActiveDeckView('tracks');
+
+    if (DOM.responsiveNav) {
+        DOM.responsiveNav.addEventListener('click', (e) => {
+            const btn = e.target.closest('.responsive-nav-btn[data-deck-view]');
+            if (btn && btn.dataset.deckView) {
+                setActiveDeckView(btn.dataset.deckView);
+            }
+        });
+    }
+
+    const panes = [
+        ['library', DOM.explorerPane],
+        ['tracks', DOM.tracksPane],
+        ['queue', DOM.queueDrawer]
+    ];
+
+    panes.forEach(([view, paneEl]) => {
+        if (!paneEl) return;
+        let suppressActivation = false;
+        let suppressClickUntil = 0;
+
+        paneEl.addEventListener('pointerdown', (e) => {
+            if (window.innerWidth >= NARROW_DECK_BREAKPOINT) return;
+            if (State.activeDeckView === view) {
+                suppressActivation = false;
+                suppressClickUntil = 0;
+                return;
+            }
+            e.preventDefault();
+            e.stopPropagation();
+            suppressActivation = true;
+            suppressClickUntil = Date.now() + 600;
+            setActiveDeckView(view);
+        }, { capture: true });
+
+        ['mousedown', 'pointerup', 'mouseup', 'click', 'dblclick', 'contextmenu'].forEach((evtName) => {
+            paneEl.addEventListener(evtName, (e) => {
+                if ((window.innerWidth < NARROW_DECK_BREAKPOINT && State.activeDeckView !== view) || (suppressActivation && Date.now() < suppressClickUntil)) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (e.type === 'click') {
+                        suppressActivation = false;
+                        suppressClickUntil = 0;
+                    }
+                }
+            }, { capture: true });
+        });
+
+        paneEl.addEventListener('dragover', () => {
+            if (window.innerWidth >= NARROW_DECK_BREAKPOINT) return;
+            if (State.activeDeckView !== view) {
+                setActiveDeckView(view);
+            }
+        });
+    });
+
+    if (DOM.appContainer) {
+        let touchStartX = 0;
+        let touchStartY = 0;
+        let touchStartTime = 0;
+        let touchIgnored = false;
+
+        DOM.appContainer.addEventListener('touchstart', (e) => {
+            if (window.innerWidth >= NARROW_DECK_BREAKPOINT || !e.touches || e.touches.length !== 1) {
+                touchIgnored = true;
+                return;
+            }
+            const target = e.target;
+            if (target && target.closest('input[type="range"], #waveform-container')) {
+                touchIgnored = true;
+                return;
+            }
+            touchIgnored = false;
+            touchStartX = e.touches[0].clientX;
+            touchStartY = e.touches[0].clientY;
+            touchStartTime = Date.now();
+        }, { passive: true });
+
+        DOM.appContainer.addEventListener('touchend', (e) => {
+            if (touchIgnored || window.innerWidth >= NARROW_DECK_BREAKPOINT) return;
+            if (!e.changedTouches || e.changedTouches.length !== 1) return;
+            const dt = Date.now() - touchStartTime;
+            if (dt > 500) return;
+
+            const dx = e.changedTouches[0].clientX - touchStartX;
+            const dy = e.changedTouches[0].clientY - touchStartY;
+            if (Math.abs(dx) < 48 || Math.abs(dx) <= Math.abs(dy) * 1.4) return;
+
+            const curIdx = DECK_VIEWS.indexOf(State.activeDeckView);
+            if (curIdx === -1) return;
+            const nextIdx = dx < 0
+                ? Math.min(DECK_VIEWS.length - 1, curIdx + 1)
+                : Math.max(0, curIdx - 1);
+            if (nextIdx !== curIdx) {
+                setActiveDeckView(DECK_VIEWS[nextIdx]);
+            }
+        }, { passive: true });
+    }
 }
 
 let pendingGestureResumeCleanup = null;
@@ -6271,6 +6399,9 @@ function renderTree() {
             selectExplorerRow(row, allFiles, 'All Tracks', false, '__all__');
             localStorage.setItem('baseplayer_last_selected_path', '__all__');
             saveExpandedNodePaths();
+            if (window.innerWidth < NARROW_DECK_BREAKPOINT) {
+                setActiveDeckView('tracks');
+            }
         });
         row.addEventListener('contextmenu', (e) => {
             e.preventDefault();
@@ -6300,6 +6431,9 @@ function renderTree() {
             selectExplorerRow(row, directFiles, '[Root Tracks]', false, '__direct__');
             localStorage.setItem('baseplayer_last_selected_path', '__direct__');
             saveExpandedNodePaths();
+            if (window.innerWidth < NARROW_DECK_BREAKPOINT) {
+                setActiveDeckView('tracks');
+            }
         });
         row.addEventListener('contextmenu', (e) => {
             e.preventDefault();
@@ -6431,7 +6565,7 @@ function alignExpandedFolderInView(itemEl, childrenContainer, collapseMetrics) {
     const effectiveViewTop = Math.min(container.scrollTop, projectedMaxScroll);
     const effectiveViewBottom = effectiveViewTop + container.clientHeight;
 
-    const fitsInView = finalItemTop >= effectiveViewTop + 2 && finalItemBottom <= effectiveViewBottom - 4;
+    const fitsInView = finalItemTop >= effectiveViewTop + Math.max(2, topPad - 10) && finalItemBottom <= effectiveViewBottom - 4;
     if (fitsInView) return;
 
     const prefersReducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -6611,6 +6745,9 @@ function createTreeNode(node) {
         selectExplorerRow(row, allTracks, getFolderDisplayTitle(node), false, node.path);
         localStorage.setItem('baseplayer_last_selected_path', node.path);
         saveExpandedNodePaths();
+        if (!hasChildren && window.innerWidth < NARROW_DECK_BREAKPOINT) {
+            setActiveDeckView('tracks');
+        }
     });
     
     row.addEventListener('contextmenu', (e) => {
@@ -6830,8 +6967,8 @@ function jumpToPlayingTrackAlbum() {
     localStorage.setItem('baseplayer_last_selected_path', targetKey);
     saveExpandedNodePaths();
 
-    if (window.innerWidth <= 768) {
-        setMobileView('tracks');
+    if (window.innerWidth < NARROW_DECK_BREAKPOINT) {
+        setActiveDeckView('tracks');
     }
 
     setTimeout(() => {
@@ -7261,13 +7398,15 @@ function createTracklistAlbumDividerRow(folderPath, groupCount, allPaths, firstT
                     tracks: getAllFiles(folderNode),
                     title: parts.title,
                     path: folderNode.path,
-                    node: folderNode
+                    node: folderNode,
+                    hideMetaOptions: true
                 });
             } else {
                 showContextMenu(e.clientX, e.clientY, {
                     type: 'folder',
                     tracks: groupTracks,
-                    title: '[Root Tracks]'
+                    title: '[Root Tracks]',
+                    hideMetaOptions: true
                 });
             }
         });
@@ -7278,6 +7417,9 @@ function createTracklistAlbumDividerRow(folderPath, groupCount, allPaths, firstT
         playBtn.addEventListener('click', (e) => {
             e.stopPropagation();
             playTrackQueue(allPaths, firstTrackIndex);
+            if (window.innerWidth < NARROW_DECK_BREAKPOINT) {
+                setActiveDeckView('queue');
+            }
         });
     }
 
@@ -7341,11 +7483,14 @@ function renderTracks(paths) {
         tr.addEventListener('click', () => {
             if (tr.querySelector('.inline-rename-input')) return;
             playTrackQueue(paths, index);
+            if (window.innerWidth < NARROW_DECK_BREAKPOINT) {
+                setActiveDeckView('queue');
+            }
         });
         
         tr.addEventListener('contextmenu', (e) => {
             e.preventDefault();
-            showContextMenu(e.clientX, e.clientY, { type: 'track', path, index, allTracks: paths, rowEl: tr });
+            showContextMenu(e.clientX, e.clientY, { type: 'track', path, index, allTracks: paths, rowEl: tr, hideMetaOptions: true });
         });
 
         tr.addEventListener('dragstart', (e) => {
@@ -8017,8 +8162,8 @@ function drawWaveform(peaks, progressRatio) {
     const ctx = canvas.getContext('2d');
     
     const parent = canvas.parentElement;
-    const width = parent.clientWidth || canvas.clientWidth || (window.innerWidth <= 768 ? window.innerWidth - 30 : 300);
-    const height = parent.clientHeight || canvas.clientHeight || (window.innerWidth <= 768 && (!DOM.appContainer || !DOM.appContainer.classList.contains('view-nowplaying')) ? 42 : 48);
+    const width = parent.clientWidth || canvas.clientWidth || 300;
+    const height = parent.clientHeight || canvas.clientHeight || 32;
     if (width <= 0 || height <= 0) return;
     
     const dpr = window.devicePixelRatio || 1;
@@ -8087,7 +8232,7 @@ function updateTrackDurationInView(path, duration) {
     }
     
     // Update queue item duration if present
-    for (const listEl of [DOM.queueNowPlaying, DOM.queueList, DOM.mobileQueueList]) {
+    for (const listEl of [DOM.queueNowPlaying, DOM.queueList]) {
         if (!listEl) continue;
         listEl.querySelectorAll('.queue-item[data-path]').forEach(item => {
             if (item.getAttribute('data-path') === path) {
@@ -8102,55 +8247,6 @@ function updateTrackDurationInView(path, duration) {
 // Active Queue Management & Shuffle
 // ==========================================
 const expandedQueueAlbumKeys = new Set();
-
-function syncPlayerPaneMount() {
-    if (!DOM.playerPane) return;
-    if (window.innerWidth <= 768) {
-        if (DOM.appContainer && DOM.playerPane.parentElement !== DOM.appContainer) {
-            DOM.appContainer.insertBefore(DOM.playerPane, DOM.mobileNav || null);
-        }
-        return;
-    }
-
-    const queueOpen = DOM.queueDrawer && !DOM.queueDrawer.classList.contains('hidden');
-    if (queueOpen) {
-        if (DOM.queueNpShowcase && DOM.playerPane.parentElement !== DOM.queueNpShowcase) {
-            DOM.queueNpShowcase.appendChild(DOM.playerPane);
-        }
-    } else if (DOM.workspaceLeft && DOM.playerPane.parentElement !== DOM.workspaceLeft) {
-        DOM.workspaceLeft.appendChild(DOM.playerPane);
-    }
-}
-
-function toggleQueueDrawer() {
-    const isHidden = DOM.queueDrawer.classList.contains('hidden');
-    setQueueDrawerOpen(isHidden);
-}
-
-function setQueueDrawerOpen(open) {
-    if (open) {
-        DOM.queueDrawer.classList.remove('hidden');
-        DOM.btnQueue.classList.add('active');
-        DOM.btnQueue.textContent = 'Close Queue';
-        DOM.btnQueue.setAttribute('aria-pressed', 'true');
-        renderQueue();
-    } else {
-        DOM.queueDrawer.classList.add('hidden');
-        DOM.btnQueue.classList.remove('active');
-        DOM.btnQueue.textContent = 'Open Queue';
-        DOM.btnQueue.setAttribute('aria-pressed', 'false');
-    }
-    syncPlayerPaneMount();
-    requestAnimationFrame(() => {
-        if (State.queueIndex !== -1 && State.queue[State.queueIndex]) {
-            const path = State.queue[State.queueIndex];
-            const meta = State.meta[path];
-            if (meta && meta.waveform && Array.isArray(meta.waveform) && meta.waveform.length > 0) {
-                drawWaveform(meta.waveform);
-            }
-        }
-    });
-}
 
 function buildQueueDisplayEntries(upcoming) {
     const entries = [];
@@ -8278,7 +8374,7 @@ function syncContainerQueueRanges(containerEl) {
     });
 }
 
-function flipReorderChildren(parent, mutateDomFn) {
+function flipReorderChildren(parent, mutateDomFn, affectedRange = null) {
     if (!parent) {
         mutateDomFn();
         return;
@@ -8289,7 +8385,11 @@ function flipReorderChildren(parent, mutateDomFn) {
         return;
     }
 
-    const children = Array.from(parent.children);
+    const allChildren = Array.from(parent.children);
+    const startIdx = affectedRange ? Math.max(0, affectedRange.startIdx) : 0;
+    const endIdx = affectedRange ? Math.min(allChildren.length - 1, affectedRange.endIdx) : allChildren.length - 1;
+    const children = allChildren.slice(startIdx, endIdx + 1);
+
     const firstRects = new Map();
     children.forEach((child) => {
         firstRects.set(child, child.getBoundingClientRect());
@@ -8311,11 +8411,17 @@ function flipReorderChildren(parent, mutateDomFn) {
     children.forEach((child) => {
         if (!child.isConnected) return;
         const first = firstRects.get(child);
-        if (!first) return;
+        if (!first) {
+            child.style.transition = '';
+            return;
+        }
         const last = child.getBoundingClientRect();
         const dx = first.left - last.left;
         const dy = first.top - last.top;
-        if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return;
+        if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) {
+            child.style.transition = '';
+            return;
+        }
         child.style.transition = 'none';
         child.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
         moved.push(child);
@@ -8327,7 +8433,7 @@ function flipReorderChildren(parent, mutateDomFn) {
     requestAnimationFrame(() => {
         moved.forEach((child) => {
             if (!child.isConnected) return;
-            child.style.transition = 'transform 0.2s cubic-bezier(0.22, 1, 0.36, 1)';
+            child.style.transition = 'transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), scale 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease';
             child.style.transform = 'translate3d(0, 0, 0)';
             const cleanup = () => {
                 if (!child.isConnected) return;
@@ -8479,10 +8585,8 @@ function animateQueueListFLIP(mutateFn) {
         return;
     }
     const desktopSnapshot = collectQueueFlipEntries(DOM.queueList);
-    const mobileSnapshot = collectQueueFlipEntries(DOM.mobileQueueList);
     mutateFn();
     playQueueFlipFromSnapshot(DOM.queueList, desktopSnapshot);
-    playQueueFlipFromSnapshot(DOM.mobileQueueList, mobileSnapshot);
 }
 
 function reorderQueueArray(queue, srcStart, srcEnd, insertPos) {
@@ -8531,11 +8635,31 @@ function attachQueueDragHandlers({ dragEl, highlightEl, getRange }) {
         let initialQueue = null;
         let initialIndex = State.queueIndex;
         let autoScrollRaf = null;
+        let reorderRaf = null;
+        let holdTimer = null;
         const scrollContainer = parent.closest('.queue-content, .mobile-sheet-body');
+
+        const activateDrag = () => {
+            if (dragActivated) return;
+            dragActivated = true;
+            if (holdTimer) {
+                clearTimeout(holdTimer);
+                holdTimer = null;
+            }
+            initialQueue = [...State.queue];
+            initialIndex = State.queueIndex;
+            syncContainerQueueRanges(parent);
+            highlightEl.classList.add('queue-dragging-live');
+            document.body.classList.add('queue-reordering');
+            const sel = window.getSelection();
+            if (sel) sel.removeAllRanges();
+            if (scrollContainer && autoScrollRaf === null) {
+                autoScrollRaf = requestAnimationFrame(runAutoScroll);
+            }
+        };
 
         const evaluateReorderAtY = (clientY) => {
             if (!highlightEl.isConnected || highlightEl.parentElement !== parent) return;
-            syncContainerQueueRanges(parent);
             const myRange = highlightEl._liveQueueRange;
             if (!myRange) return;
 
@@ -8551,12 +8675,14 @@ function attachQueueDragHandlers({ dragEl, highlightEl, getRange }) {
 
             let targetBeforeNode = null;
             let insertPos = null;
+            let targetIdx = myIdx;
 
             for (let i = myIdx - 1; i >= 0; i--) {
                 const sib = children[i];
                 if (clientY < getLayoutMidY(sib)) {
                     targetBeforeNode = sib;
                     insertPos = sib._liveQueueRange[0];
+                    targetIdx = i;
                 } else {
                     break;
                 }
@@ -8569,6 +8695,7 @@ function attachQueueDragHandlers({ dragEl, highlightEl, getRange }) {
                     if (clientY > getLayoutMidY(sib)) {
                         lastAfterSib = sib;
                         insertPos = sib._liveQueueRange[1] + 1;
+                        targetIdx = i;
                     } else {
                         break;
                     }
@@ -8585,6 +8712,9 @@ function attachQueueDragHandlers({ dragEl, highlightEl, getRange }) {
             State.queue = nextQueue;
             flipReorderChildren(parent, () => {
                 parent.insertBefore(highlightEl, targetBeforeNode);
+            }, {
+                startIdx: Math.min(myIdx, targetIdx),
+                endIdx: Math.max(myIdx, targetIdx)
             });
             syncContainerQueueRanges(parent);
         };
@@ -8596,9 +8726,13 @@ function attachQueueDragHandlers({ dragEl, highlightEl, getRange }) {
             }
             const rect = scrollContainer.getBoundingClientRect();
             const edge = 44;
+            const topInset = scrollContainer.classList.contains('queue-content')
+                ? (parseFloat(getComputedStyle(scrollContainer).paddingTop) || 0)
+                : 0;
+            const visibleTop = rect.top + topInset;
             let delta = 0;
-            if (latestClientY < rect.top + edge) {
-                delta = -Math.max(2, Math.round(((rect.top + edge - latestClientY) / edge) * 10));
+            if (latestClientY < visibleTop + edge) {
+                delta = -Math.max(2, Math.round(((visibleTop + edge - latestClientY) / edge) * 10));
             } else if (latestClientY > rect.bottom - edge) {
                 delta = Math.max(2, Math.round(((latestClientY - (rect.bottom - edge)) / edge) * 10));
             }
@@ -8617,23 +8751,28 @@ function attachQueueDragHandlers({ dragEl, highlightEl, getRange }) {
             if (!dragActivated) {
                 const dist = Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY);
                 if (dist < 5) return;
-                dragActivated = true;
-                initialQueue = [...State.queue];
-                initialIndex = State.queueIndex;
-                syncContainerQueueRanges(parent);
-                highlightEl.classList.add('queue-dragging-live');
-                document.body.classList.add('queue-reordering');
-                const sel = window.getSelection();
-                if (sel) sel.removeAllRanges();
-                if (scrollContainer && autoScrollRaf === null) {
-                    autoScrollRaf = requestAnimationFrame(runAutoScroll);
-                }
+                activateDrag();
             }
             moveEvent.preventDefault();
-            evaluateReorderAtY(latestClientY);
+            if (reorderRaf === null) {
+                reorderRaf = requestAnimationFrame(() => {
+                    reorderRaf = null;
+                    if (dragActivated) {
+                        evaluateReorderAtY(latestClientY);
+                    }
+                });
+            }
         };
 
         const finishDrag = () => {
+            if (holdTimer) {
+                clearTimeout(holdTimer);
+                holdTimer = null;
+            }
+            if (reorderRaf !== null) {
+                cancelAnimationFrame(reorderRaf);
+                reorderRaf = null;
+            }
             window.removeEventListener('pointermove', onPointerMove);
             window.removeEventListener('pointerup', finishDrag);
             window.removeEventListener('pointercancel', finishDrag);
@@ -8653,15 +8792,30 @@ function attachQueueDragHandlers({ dragEl, highlightEl, getRange }) {
             );
             if (changed) {
                 recordQueueUndo('reorder queue', initialQueue, initialIndex, State.queue, State.queueIndex);
-                renderQueue();
-                renderTracks(State.currentTracks);
             }
         };
 
+        holdTimer = setTimeout(activateDrag, 120);
         window.addEventListener('pointermove', onPointerMove);
         window.addEventListener('pointerup', finishDrag);
         window.addEventListener('pointercancel', finishDrag);
     });
+}
+
+function isSingleAlbumPlayingQueue() {
+    const total = State.queue.length;
+    if (State.queueIndex < 0 || State.queueIndex >= total) return false;
+    const npPath = State.queue[State.queueIndex];
+    const npSlash = npPath.lastIndexOf('/');
+    const npFolder = npSlash !== -1 ? npPath.substring(0, npSlash) : '';
+    if (!npFolder) return false;
+    for (let i = State.queueIndex + 1; i < total; i++) {
+        const p = State.queue[i];
+        const s = p.lastIndexOf('/');
+        const fp = s !== -1 ? p.substring(0, s) : '';
+        if (fp !== npFolder) return false;
+    }
+    return true;
 }
 
 function getNowPlayingAlbumRun() {
@@ -8743,11 +8897,6 @@ function createQueueTrackElement(item, options = {}) {
         });
     }
 
-    el.addEventListener('contextmenu', (e) => {
-        e.preventDefault();
-        showContextMenu(e.clientX, e.clientY, { type: 'queue', index: item.originalIndex, path });
-    });
-
     if (allowDrag) {
         attachQueueDragHandlers({
             dragEl: el,
@@ -8762,7 +8911,8 @@ function createQueueTrackElement(item, options = {}) {
 function renderQueue() {
     const total = State.queue.length;
     if (DOM.queueCountBadge) DOM.queueCountBadge.textContent = `${total} track${total === 1 ? '' : 's'}`;
-    const npAlbumRun = getNowPlayingAlbumRun();
+    const shouldGroupAlbums = !isSingleAlbumPlayingQueue();
+    const npAlbumRun = shouldGroupAlbums ? getNowPlayingAlbumRun() : null;
     
     // Now Playing Card (shown for expandable album runs or empty state; standalone track info lives in #queue-np-showcase)
     if (State.queueIndex >= 0 && State.queueIndex < total) {
@@ -8805,17 +8955,6 @@ function renderQueue() {
                 setQueueAlbumGroupExpanded(npAlbumRun.groupKey, nextExpanded);
             });
 
-            headerEl.addEventListener('contextmenu', (e) => {
-                e.preventDefault();
-                showContextMenu(e.clientX, e.clientY, {
-                    type: 'folder',
-                    tracks: npAlbumRun.items.map(it => it.path),
-                    title: parts.title,
-                    path: npAlbumRun.folderPath,
-                    node: npAlbumRun.folderNode
-                });
-            });
-
             const childrenEl = document.createElement('div');
             childrenEl.className = 'queue-album-children' + (isExpanded ? ' expanded' : '');
             const innerEl = document.createElement('div');
@@ -8847,29 +8986,22 @@ function renderQueue() {
     
     // Up Next List
     DOM.queueList.innerHTML = '';
-    if (DOM.mobileQueueList) DOM.mobileQueueList.innerHTML = '';
     
     const upcomingStartIndex = npAlbumRun ? (npAlbumRun.runEnd + 1) : (State.queueIndex + 1);
     DOM.queueList._queueUpcomingStart = upcomingStartIndex;
-    if (DOM.mobileQueueList) DOM.mobileQueueList._queueUpcomingStart = upcomingStartIndex;
     const upcoming = [];
     for (let i = upcomingStartIndex; i < total; i++) {
         upcoming.push({ path: State.queue[i], originalIndex: i });
     }
     
-    if (DOM.mobileQueueBadge) {
-        DOM.mobileQueueBadge.textContent = `${Math.max(0, total - (State.queueIndex + 1))} upcoming`;
-    }
-    
     if (upcoming.length === 0) {
         DOM.queueList.innerHTML = '<div class="queue-empty-text">No upcoming tracks in queue</div>';
-        if (DOM.mobileQueueList) {
-            DOM.mobileQueueList.innerHTML = '<div class="queue-empty-text">No upcoming tracks in queue</div>';
-        }
         return;
     }
 
-    const displayEntries = buildQueueDisplayEntries(upcoming);
+    const displayEntries = shouldGroupAlbums
+        ? buildQueueDisplayEntries(upcoming)
+        : upcoming.map(it => ({ type: 'track', ...it }));
 
     displayEntries.forEach((entry) => {
         if (entry.type === 'album') {
@@ -8923,17 +9055,6 @@ function renderQueue() {
                     removeAlbumRunFromQueue(entry.items.map(it => it.originalIndex), parts.title);
                 });
 
-                headerEl.addEventListener('contextmenu', (e) => {
-                    e.preventDefault();
-                    showContextMenu(e.clientX, e.clientY, {
-                        type: 'folder',
-                        tracks: entry.items.map(it => it.path),
-                        title: parts.title,
-                        path: entry.folderPath,
-                        node: entry.folderNode
-                    });
-                });
-
                 const childrenEl = document.createElement('div');
                 childrenEl.className = 'queue-album-children' + (isExpanded ? ' expanded' : '');
                 const innerEl = document.createElement('div');
@@ -8957,16 +9078,10 @@ function renderQueue() {
             };
 
             DOM.queueList.appendChild(createAlbumEl());
-            if (DOM.mobileQueueList) {
-                DOM.mobileQueueList.appendChild(createAlbumEl());
-            }
             return;
         }
 
         DOM.queueList.appendChild(createQueueTrackElement(entry));
-        if (DOM.mobileQueueList) {
-            DOM.mobileQueueList.appendChild(createQueueTrackElement(entry));
-        }
     });
 }
 
@@ -9175,8 +9290,9 @@ function showContextMenu(x, y, target) {
     const folderForAlbums = target.type === 'folder' ? (target.node || (target.title === 'All Tracks' ? State.tree : null)) : null;
     const canShuffleAlbums = !!(folderForAlbums && hasChildFolders(folderForAlbums) && target.tracks && target.tracks.length > 0);
     const canRename = target.type === 'track' || (target.type === 'folder' && target.node && target.path);
-    const canEditMeta = target.type === 'folder' && target.tracks && target.tracks.length > 0;
-    const canUploadFolderImage = target.type === 'folder' && target.node && target.path && hasChildFolders(target.node);
+    const allowMetaOptions = !target.hideMetaOptions;
+    const canEditMeta = allowMetaOptions && target.type === 'folder' && target.tracks && target.tracks.length > 0;
+    const canUploadFolderImage = allowMetaOptions && target.type === 'folder' && target.node && target.path && hasChildFolders(target.node);
     const canRescanMeta = canEditMeta;
     const canUseLocalMeta = canRescanMeta && folderUsesRemoteMeta(target.tracks);
     const canCopyPath = !!resolveItemDisplayPath(target);

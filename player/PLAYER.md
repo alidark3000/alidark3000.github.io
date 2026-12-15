@@ -17,7 +17,7 @@ Ali Player exists so you can listen to and organize a local music folder straigh
 
 - [`index.html`](./index.html) — App shell, explorer/tracks panes, transport bar, queue drawer, context menu, and `#about-modal`. Loads `jsmediatags` and pre-warms `audio-decode` (`window.audioDecode`) for lossless/ALAC fallback decoding.
 - [`app.js`](./app.js) — Single-file vanilla JS state store (`State`), DOM bindings (`DOM`), IndexedDB persistence, directory traversal, optimistic drag/drop + rename, metadata parsing & online verification, Web Audio waveform rendering, and playback queue.
-- [`style.css`](./style.css) — CSS variable theme (`prefers-color-scheme: dark` default + light mode overrides matching the root site) and responsive mobile view switching (`view-library` / `view-tracks` / `view-queue` / `view-nowplaying`).
+- [`style.css`](./style.css) — CSS variable theme (`prefers-color-scheme: dark` default + light mode overrides matching the root site), 3-column desktop shell (`1000px+`), and `< 1000px` vertically stacked sliding deck (`deck-active-library` / `deck-active-tracks` / `deck-active-queue`).
 - [`manifest.webmanifest`](./manifest.webmanifest), [`sw.js`](./sw.js), & `icon-*.png` — Installable desktop PWA manifest (`window-controls-overlay`), offline-shell service worker, and app icons.
 - [`../favicon.svg`](../favicon.svg) — Shared site favicon.
 - [`AGENTS.md`](./AGENTS.md) & [`CHANGELOG.md`](./CHANGELOG.md) — Agent operating instructions and session changelog.
@@ -87,7 +87,7 @@ Metadata persists cleanly to `baseplayer_meta.json` on disk (only when updated) 
 2. **IndexedDB Directory & Metadata Persistence** (`getDB`, `saveDirectoryHandle`, `getSavedDirectoryHandle`, `loadLocalMetaCache`, `saveLocalIndexedDBCache`, `queueMetaSave`, `queueMetaDelete`, `flushMetaSaves`)
 3. **Legacy Folder Metadata Migration & Swap File Cleanup** (`loadFolderMetaFile`, `isStaleSwapOrTempEntry`)
 4. **Audio Format & Decoder Utilities** (`decodeAudioFallback`, `audioBufferToWav`)
-5. **Initialization & Global Listeners** (`DOMContentLoaded`, `setMobileView`, `checkLastOpenedFolder`)
+5. **Initialization & Global Listeners** (`DOMContentLoaded`, `initOverlayHeaderOffsets`, `initNarrowDeckNavigation`, `setActiveDeckView`, `checkLastOpenedFolder`)
 6. **File System & Indexing** (`handleOpenFolder`, `loadLibrary`, `walkDirectory`, `resolveFolderLocalArt`)
 7. **Metadata Extraction & Open Source Scrubbing** (`parseLocalTrackTags`, `rescanFolderMetadata`, `generateSearchQueries`, `scoreCandidateMatches`, `verifyItunesCandidatesWithTracklist`, `scrubOpenSourceInfo`, `cacheArtworkInAlbumFolder`)
 8. **Path, Escaping & Display Helpers** (`getFolderDisplayParts`, `updateTracksPaneHeader`, `formatDisplayTrackPath`)

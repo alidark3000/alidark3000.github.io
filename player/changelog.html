@@ -201,7 +201,7 @@
                 </div>
                 <h1>ali player &bull; changelog</h1>
             </div>
-            <p class="header-sub">local music player release history &bull; current version <strong>v1.0.3</strong></p>
+            <p class="header-sub">local music player release history &bull; current version <strong>v1.0.4</strong></p>
         </div>
         <div class="header-actions">
             <a class="btn-back" href="index.html">
@@ -215,14 +215,33 @@
             <div class="release-dot"></div>
             <div class="release-meta">
                 <div class="release-title">
-                    <h2>v1.0.3</h2>
+                    <h2>v1.0.4</h2>
                     <span class="tag-latest">Latest</span>
+                </div>
+                <span class="release-date">2026-12-14</span>
+            </div>
+            <div class="release-card">
+                <ul>
+                    <li><strong>Responsive Stacked Sliding Deck (&lt; 1000px) &amp; Floating Pill Navigation:</strong> Replaced the legacy <code>769px&ndash;1199px</code> auto-collapsing Queue / docked player bar, <code>&le; 768px</code> mobile layout (<code>#mobile-nav</code>, <code>#mobile-combined-queue</code>), and <code>#btn-queue</code> toggle with a unified 3-column desktop layout (<code>1000px+</code>, <code>1/3</code> width each with <code>5vw</code> viewport padding) and a vertically stacked sliding deck below <code>1000px</code> (<code>Library</code> &rarr; <code>Tracks</code> &rarr; <code>Queue / Player</code> with <code>10px</code> hard edge shadows, faint <code>1px</code> edge borders separating the first two views from their shadows, and <code>clamp(66px, 12vw, 108px)</code> overhangs). Added tap/click-to-center switching (first tap centers an inactive pane without activating inner elements), auto-jumps on album and track clicks, horizontal touch swipes, drag-over switching, and a centered transparent <code>#responsive-nav</code> icon pill featuring a faint <code>1px</code> border and uniform outside-to-inside pill gradient blur (<code>0</code> &rarr; <code>8px</code> &rarr; <code>50px</code>).</li>
+                    <li><strong>Progressive Blurred Overlay View Headers:</strong> Turned the Library (<code>.app-brand-header</code>), Tracklist (<code>#tracks-pane .pane-header</code>), and Queue (<code>#queue-np-showcase</code>) headers into transparent overlays with a 3-layer progressive blur (feathering <code>0</code> &rarr; <code>8px</code> across the bottom <code>5px</code> and ramping smoothly to <code>50px</code> at the top edge) and a faint <code>1px</code> bottom border revealed only while content scrolls beneath them, backed by <code>ResizeObserver</code>-synced top padding (<code>initOverlayHeaderOffsets()</code>), sidebar scroll-alignment awareness, and drag auto-scroll offsets.</li>
+                    <li><strong>Adaptive Tracklist &amp; Queue Now Playing Layouts + Scoped Context Menus:</strong> Added <code>@container tracks-pane (max-width: 599px)</code> so narrow tracklist headers place the album cover and title on their own top row with metadata and controls cleared underneath, and <code>@container queue-drawer (min-width: 601px)</code> so wide Queue views cap Now Playing artwork at <code>200px</code> on the left with top-aligned title/metadata and bottom-aligned playback controls and scrubber on the right. Removed the Queue right-click context menu and hid metadata options from the Tracklist context menu.</li>
+                    <li><strong>Queue Album Grouping Polish &amp; Drag/Resize Performance:</strong> Kept upcoming tracks ungrouped when only a single album is playing (<code>isSingleAlbumPlayingQueue()</code>); styled grouped Now Playing album cards with a darker neutral surface (<code>--bg-tracks</code>), no red tint/border or nested hover fill, and a <code>5%</code> CSS <code>scale</code> lift. Added <code>5%</code> visual CSS <code>scale</code> lift on press-and-hold (<code>160ms</code>) or drag for queue items/groups, <code>requestAnimationFrame</code>-throttled resize and drag updates, scoped <code>flipReorderChildren()</code> measurements to the moved range, and removed redundant full-DOM rebuilds on drop.</li>
+                    <li><strong>Sidebar Polish:</strong> Set <code>.tree-expander</code> chevrons in the Library sidebar to <code>50%</code> opacity at rest (brightening to <code>100%</code> on hover).</li>
+                </ul>
+            </div>
+        </section>
+
+        <section class="release">
+            <div class="release-dot"></div>
+            <div class="release-meta">
+                <div class="release-title">
+                    <h2>v1.0.3</h2>
                 </div>
                 <span class="release-date">2026-12-13</span>
             </div>
             <div class="release-card">
                 <ul>
-                    <li><strong>Proportional <code>10%</code> Outer Padding &amp; Scrubber Spacing:</strong> Replaced <code>60px</code> desktop outer view paddings across the sidebar, tracks pane, player bar, and queue panel with a flat <code>10%</code>, and set <code>.scrubber-container</code> bottom padding to <code>10%</code>.</li>
+                    <li><strong>Proportional <code>10%</code> Outer Padding &amp; Scrubber Spacing:</strong> Replaced <code>60px</code> desktop outer view paddings across the sidebar, tracks pane, player bar, and queue panel with a flat <code>10%</code>, and increased <code>.scrubber-container</code> bottom padding to <code>10%</code>.</li>
                     <li><strong>Installable Desktop PWA &amp; Window Controls Overlay:</strong> Added <code>manifest.webmanifest</code> with <code>window-controls-overlay</code> (<code>display_override</code>), offline-shell <code>sw.js</code>, and app icons (<code>icon-180.png</code>, <code>icon-192.png</code>, <code>icon-512.png</code>), plus a draggable title-bar region (<code>#pwa-titlebar-drag</code>) and <code>env(titlebar-area-*)</code> positioning so the installed desktop app paints into the windowed title bar while keeping corner buttons clear of OS window controls.</li>
                     <li><strong>Top-Left Fullscreen Mode Toggle:</strong> Added a fullscreen toggle icon button (<code>#btn-fullscreen</code>) anchored at top-left (<code>10px</code>, <code>10px</code>) using the Fullscreen API with live expand/compress icon syncing.</li>
                     <li><strong>Automatic Live Disk Library Sync:</strong> External filesystem changes inside the open library folder (adding, deleting, renaming, moving, or modifying audio files, folders, and cover images on disk) now sync automatically into the sidebar, tracklist, artwork, metadata, and queue without reloading the page&mdash;via <code>FileSystemObserver</code> when supported alongside window focus/visibility and lightweight periodic fallback checks, suppressing internal <code>baseplayer_meta.json</code>/swap writes and preserving active playback, scroll, and expanded folders.</li>
