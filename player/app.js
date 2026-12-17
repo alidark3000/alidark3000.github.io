@@ -7128,6 +7128,14 @@ function getClosestParentArt(node) {
     return null;
 }
 
+// Resolve artwork for direct files inside a folder node (own direct art or closest parent's direct art; never descending into child folders)
+function getNodeDirectOrParentArt(node) {
+    if (!node) return null;
+    const directArt = getDirectNodeArt(node);
+    if (isValidArtworkUrl(directArt)) return directArt;
+    return getClosestParentArt(node);
+}
+
 function getEffectiveNodeArt(node) {
     if (!node) return null;
     const ownOrDescendantArt = getDescendantNodeArt(node);
@@ -7193,11 +7201,14 @@ function updateTreeNodeArt(node) {
 
     if (State.currentFolderPath === node.path) {
         updateTracksPaneHeader(node.path);
-    } else if (
+    }
+    if (
         DOM.tracksTbody &&
         (State.currentFolderPath === '__all__' ||
+        State.currentFolderPath === node.path ||
         (State.currentFolderPath && node.path.startsWith(State.currentFolderPath + '/')))
     ) {
+        const dividerArtUrl = getNodeDirectOrParentArt(node);
         const dividerRow = Array.from(DOM.tracksTbody.children).find(
             el => el.classList.contains('tracks-album-divider') && el.getAttribute('data-folder-path') === node.path
         );
@@ -7205,13 +7216,13 @@ function updateTreeNodeArt(node) {
             const linkEl = dividerRow.querySelector('.tracks-album-divider-link');
             const existingImg = dividerRow.querySelector('img.tracks-album-divider-cover');
             const existingDividerPlaceholder = dividerRow.querySelector('.tracks-album-divider-cover.placeholder');
-            if (artUrl) {
+            if (dividerArtUrl) {
                 if (existingImg) {
-                    existingImg.src = artUrl;
+                    existingImg.src = dividerArtUrl;
                 } else if (existingDividerPlaceholder && linkEl) {
                     const img = document.createElement('img');
                     img.className = 'tracks-album-divider-cover';
-                    img.src = artUrl;
+                    img.src = dividerArtUrl;
                     img.alt = '';
                     linkEl.replaceChild(img, existingDividerPlaceholder);
                 }
@@ -7340,7 +7351,7 @@ function createTracklistAlbumDividerRow(folderPath, groupCount, allPaths, firstT
         artist: '',
         year: ''
     };
-    const artUrl = folderNode ? getEffectiveNodeArt(folderNode) : null;
+    const artUrl = getNodeDirectOrParentArt(folderNode || State.tree) || getArtworkForTrack(allPaths[firstTrackIndex]);
     const safeTitle = escapeHtml(parts.title);
     const showUserMeta = parts.userAlbum && parts.userAlbum.trim().toLowerCase() !== parts.title.trim().toLowerCase();
     const userMetaHtml = showUserMeta
