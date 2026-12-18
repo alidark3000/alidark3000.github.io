@@ -40,6 +40,7 @@
     --deck-shadow: 10px 0 0 rgba(0, 0, 0, 0.22);
     --bg-responsive-nav: transparent;
     --header-scroll-border: rgba(255, 255, 255, 0.06);
+    --header-blur-tint: rgba(255, 255, 255, 0.03);
 }
 
 @media (prefers-color-scheme: light) {
@@ -85,6 +86,7 @@
         --deck-shadow: 10px 0 0 rgba(0, 0, 0, 0.05);
         --bg-responsive-nav: transparent;
         --header-scroll-border: rgba(0, 0, 0, 0.07);
+        --header-blur-tint: rgba(0, 0, 0, 0.03);
     }
 }
 
@@ -166,6 +168,20 @@ body {
     transition: border-color 0.2s ease;
 }
 
+.app-brand-header::before,
+#tracks-pane .pane-header::before,
+.queue-np-showcase::before,
+#responsive-nav::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: -2;
+    border-radius: inherit;
+    backdrop-filter: blur(2.5px);
+    -webkit-backdrop-filter: blur(2.5px);
+}
+
 .header-blur-layer {
     position: absolute;
     inset: 0;
@@ -174,17 +190,19 @@ body {
 }
 
 .header-blur-layer-1 {
+    background-color: transparent;
+    transition: background-color 0.2s ease;
     backdrop-filter: blur(8px);
     -webkit-backdrop-filter: blur(8px);
-    mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 5px), transparent 100%);
-    -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 5px), transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 3px), transparent 100%);
+    -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 3px), transparent 100%);
 }
 
 .header-blur-layer-2 {
     backdrop-filter: blur(16px);
     -webkit-backdrop-filter: blur(16px);
-    mask-image: linear-gradient(to bottom, #000 0%, #000 35%, transparent calc(100% - 5px));
-    -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 35%, transparent calc(100% - 5px));
+    mask-image: linear-gradient(to bottom, #000 0%, #000 35%, transparent calc(100% - 3px));
+    -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 35%, transparent calc(100% - 3px));
 }
 
 .header-blur-layer-3 {
@@ -198,6 +216,12 @@ body {
 #tracks-pane .pane-header.has-scrolled-under,
 .queue-np-showcase.has-scrolled-under {
     border-bottom-color: var(--header-scroll-border);
+}
+
+.app-brand-header.has-scrolled-under > .header-blur-layer-1,
+#tracks-pane .pane-header.has-scrolled-under > .header-blur-layer-1,
+.queue-np-showcase.has-scrolled-under > .header-blur-layer-1 {
+    background-color: var(--header-blur-tint);
 }
 
 .app-brand-title-group {
@@ -2317,25 +2341,26 @@ body:not(.queue-reordering) .queue-item-remove:hover {
     }
 
     #responsive-nav .header-blur-layer-1 {
+        background-color: var(--header-blur-tint);
         mask-image:
-            radial-gradient(circle 42px at 100% 50%, #000 0px, #000 37px, transparent 42px),
-            linear-gradient(to bottom, transparent 0px, #000 5px, #000 calc(100% - 5px), transparent 100%),
-            radial-gradient(circle 42px at 0% 50%, #000 0px, #000 37px, transparent 42px);
+            radial-gradient(circle 42px at 100% 50%, #000 0px, #000 39px, transparent 42px),
+            linear-gradient(to bottom, transparent 0px, #000 3px, #000 calc(100% - 3px), transparent 100%),
+            radial-gradient(circle 42px at 0% 50%, #000 0px, #000 39px, transparent 42px);
         -webkit-mask-image:
-            radial-gradient(circle 42px at 100% 50%, #000 0px, #000 37px, transparent 42px),
-            linear-gradient(to bottom, transparent 0px, #000 5px, #000 calc(100% - 5px), transparent 100%),
-            radial-gradient(circle 42px at 0% 50%, #000 0px, #000 37px, transparent 42px);
+            radial-gradient(circle 42px at 100% 50%, #000 0px, #000 39px, transparent 42px),
+            linear-gradient(to bottom, transparent 0px, #000 3px, #000 calc(100% - 3px), transparent 100%),
+            radial-gradient(circle 42px at 0% 50%, #000 0px, #000 39px, transparent 42px);
     }
 
     #responsive-nav .header-blur-layer-2 {
         mask-image:
-            radial-gradient(circle 42px at 100% 50%, #000 0px, #000 15px, transparent 37px),
-            linear-gradient(to bottom, transparent 5px, #000 27px, #000 calc(100% - 27px), transparent calc(100% - 5px)),
-            radial-gradient(circle 42px at 0% 50%, #000 0px, #000 15px, transparent 37px);
+            radial-gradient(circle 42px at 100% 50%, #000 0px, #000 15px, transparent 39px),
+            linear-gradient(to bottom, transparent 3px, #000 27px, #000 calc(100% - 27px), transparent calc(100% - 3px)),
+            radial-gradient(circle 42px at 0% 50%, #000 0px, #000 15px, transparent 39px);
         -webkit-mask-image:
-            radial-gradient(circle 42px at 100% 50%, #000 0px, #000 15px, transparent 37px),
-            linear-gradient(to bottom, transparent 5px, #000 27px, #000 calc(100% - 27px), transparent calc(100% - 5px)),
-            radial-gradient(circle 42px at 0% 50%, #000 0px, #000 15px, transparent 37px);
+            radial-gradient(circle 42px at 100% 50%, #000 0px, #000 15px, transparent 39px),
+            linear-gradient(to bottom, transparent 3px, #000 27px, #000 calc(100% - 27px), transparent calc(100% - 3px)),
+            radial-gradient(circle 42px at 0% 50%, #000 0px, #000 15px, transparent 39px);
     }
 
     #responsive-nav .header-blur-layer-3 {

@@ -4861,9 +4861,6 @@ function scheduleDiskLibrarySync(options = {}) {
 
 function handleFileSystemObserverRecords(records) {
     if (!State.dirHandle || !Array.isArray(records) || records.length === 0) return;
-    if (pendingDiskOps > 0 || isWritingFolderMeta || isSavingFolderCover || Date.now() < appDiskWriteSuppressionUntil) {
-        return;
-    }
 
     let hasRelevantRecord = false;
     let checkImageMtimes = false;
@@ -4897,7 +4894,10 @@ function handleFileSystemObserverRecords(records) {
     }
 
     if (!hasRelevantRecord) return;
-    scheduleDiskLibrarySync({ delayMs: 350, checkImageMtimes, modifiedAudioPaths });
+    const delayMs = (pendingDiskOps > 0 || isWritingFolderMeta || isSavingFolderCover || Date.now() < appDiskWriteSuppressionUntil)
+        ? 1200
+        : 350;
+    scheduleDiskLibrarySync({ delayMs, checkImageMtimes, modifiedAudioPaths });
 }
 
 function stopDiskLibraryWatcher() {
@@ -4939,7 +4939,7 @@ async function startDiskLibraryWatcher(dirHandle) {
     }
 
     // Periodic lightweight directory check as fallback (or backup alongside FileSystemObserver)
-    const pollMs = libraryObserver ? 15000 : 5000;
+    const pollMs = 5000;
     diskWatchPollTimer = setInterval(() => {
         if (!document.hidden && State.dirHandle === dirHandle) {
             scheduleDiskLibrarySync({ delayMs: 0, checkImageMtimes: false });
@@ -7171,32 +7171,32 @@ function getArtworkForTrack(path) {
 }
 
 function updateTreeNodeArt(node) {
+    if (!node) return;
     const nodeEl = findTreeNodeElement(node.path);
-    if (!nodeEl) return;
-    const row = nodeEl.querySelector('.tree-row');
-    if (!row) return;
-    
-    const artUrl = getEffectiveNodeArt(node);
-    const existingPlaceholder = row.querySelector('.tree-thumbnail-placeholder');
-    const existingThumb = row.querySelector('.tree-thumbnail');
-    if (artUrl) {
-        if (existingThumb) {
-            existingThumb.src = artUrl;
-        } else if (existingPlaceholder) {
-            const img = document.createElement('img');
-            img.className = 'tree-thumbnail';
-            img.src = artUrl;
-            row.replaceChild(img, existingPlaceholder);
+    const row = nodeEl ? nodeEl.querySelector('.tree-row') : null;
+    if (row) {
+        const artUrl = getEffectiveNodeArt(node);
+        const existingPlaceholder = row.querySelector('.tree-thumbnail-placeholder');
+        const existingThumb = row.querySelector('.tree-thumbnail');
+        if (artUrl) {
+            if (existingThumb) {
+                existingThumb.src = artUrl;
+            } else if (existingPlaceholder) {
+                const img = document.createElement('img');
+                img.className = 'tree-thumbnail';
+                img.src = artUrl;
+                row.replaceChild(img, existingPlaceholder);
+            }
+        } else if (existingThumb) {
+            const hasChildren = Object.keys(node.children || {}).some(k => {
+                const childTracks = getAllFiles(node.children[k]);
+                return childTracks && childTracks.length > 0;
+            });
+            const placeholder = document.createElement('div');
+            placeholder.className = 'tree-thumbnail-placeholder';
+            placeholder.innerHTML = `<i class="tree-icon fa-solid ${hasChildren ? 'fa-folder' : 'fa-compact-disc'}"></i>`;
+            row.replaceChild(placeholder, existingThumb);
         }
-    } else if (existingThumb) {
-        const hasChildren = Object.keys(node.children || {}).some(k => {
-            const childTracks = getAllFiles(node.children[k]);
-            return childTracks && childTracks.length > 0;
-        });
-        const placeholder = document.createElement('div');
-        placeholder.className = 'tree-thumbnail-placeholder';
-        placeholder.innerHTML = `<i class="tree-icon fa-solid ${hasChildren ? 'fa-folder' : 'fa-compact-disc'}"></i>`;
-        row.replaceChild(placeholder, existingThumb);
     }
 
     if (State.currentFolderPath === node.path) {
@@ -8211,10 +8211,10 @@ function drawWaveform(peaks, progressRatio) {
     const maxBarHeight = height - 1;
     const playheadX = progressRatio * width;
     
-    // Respect system light / dark mode: reddish accent behind playhead, light grey in front
+    // Respect system light / dark mode: reddish accent behind playhead, neutral muted bars in front
     const isLight = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
     const playedColor = isLight ? '#d32f2f' : '#ff5252';
-    const unplayedColor = isLight ? '#cbd5e1' : 'rgba(255, 255, 255, 0.28)';
+    const unplayedColor = isLight ? 'rgba(0, 0, 0, 0.32)' : 'rgba(255, 255, 255, 0.28)';
     
     // Pass 1: Draw all bars in unplayed colour
     drawWaveformBars(ctx, peaks, count, step, barWidth, height, maxBarHeight, width + 1 - barWidth, unplayedColor);
